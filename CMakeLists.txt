@@ -13,6 +13,7 @@ find_package(nlohmann_json REQUIRED)
 add_executable(test_qec_schedule_parser
     tests/unit/cpp/test_qec_schedule_parser.cpp
     src/qec_schedule_parser.cpp
+    src/phase0/qec_validator.cpp
 )
 target_compile_definitions(test_qec_schedule_parser PRIVATE PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(test_qec_schedule_parser PRIVATE include)
@@ -39,7 +40,13 @@ add_executable(test_chronolr_stabilizer
     src/phase0/chronolr_stabilizer.cpp
 )
 target_include_directories(test_chronolr_stabilizer PRIVATE include)
-
+# Task 6: QEC spec validator
+add_executable(test_qec_validator
+    tests/unit/cpp/test_qec_validator.cpp
+    src/phase0/qec_validator.cpp
+)
+target_include_directories(test_qec_validator PRIVATE include)
+target_link_libraries(test_qec_validator nlohmann_json::nlohmann_json)
 
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
@@ -47,3 +54,6 @@ add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
 add_test(NAME test_timing_budget COMMAND test_timing_budget)
 add_test(NAME test_continuous_measurement COMMAND test_continuous_measurement)
 add_test(NAME test_chronolr_stabilizer COMMAND test_chronolr_stabilizer)
+
+add_test(NAME test_qec_validator COMMAND test_qec_validator)
+

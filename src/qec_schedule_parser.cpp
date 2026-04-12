@@ -1,4 +1,5 @@
 #include "chronosynth/phase2/scheduling/qec_schedule_parser.h"
+#include "chronosynth/phase0/qec_validator.h"
 #include <fstream>
 #include <stdexcept>
 #include <nlohmann/json.hpp>
@@ -16,26 +17,22 @@ static QECSchedule buildFixedSchedule() {
         {"measure", 50, 450, 0, {}},
         {"decoder_send", 10, 500, 0, {}}
     };
+    
+    // Validate no negative latencies
+    for (const auto& op : sched.operations) {
+        if (op.duration_ns < 0 || op.start_time_ns < 0) {
+            throw std::runtime_error("Negative latency in schedule for operation: " + op.op_type);
+        }
+    }
+    
     return sched;
 }
 
 QECSchedule parseQECSpecToSchedule(const std::string& jsonFilePath) {
-    std::ifstream file(jsonFilePath);
-    if (!file.is_open())
-        throw std::runtime_error("Cannot open QEC spec file: " + jsonFilePath);
+    // First validate the JSON spec
+    phase0::validateQECSpecFromFile(jsonFilePath);
     
-    nlohmann::json spec;
-    try {
-        file >> spec;
-    } catch (const std::exception& e) {
-        throw std::runtime_error("Invalid JSON: " + std::string(e.what()));
-    }
-    
-    if (!spec.contains("surface_code") || !spec["surface_code"].contains("distance"))
-        throw std::runtime_error("Missing surface_code.distance in JSON");
-    if (spec["surface_code"]["distance"] != 5)
-        throw std::runtime_error("Only distance=5 is supported");
-    
+    // Then build the schedule (currently hardcoded for distance 5)
     return buildFixedSchedule();
 }
 
