@@ -33,9 +33,17 @@ add_executable(test_continuous_measurement
 )
 target_include_directories(test_continuous_measurement PRIVATE include)
 
+# Task 5: ChronolR stabilizer extraction function
+add_executable(test_chronolr_stabilizer
+    tests/unit/cpp/test_chronolr_stabilizer.cpp
+    src/phase0/chronolr_stabilizer.cpp
+)
+target_include_directories(test_chronolr_stabilizer PRIVATE include)
+
 
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
 
 add_test(NAME test_timing_budget COMMAND test_timing_budget)
 add_test(NAME test_continuous_measurement COMMAND test_continuous_measurement)
+add_test(NAME test_chronolr_stabilizer COMMAND test_chronolr_stabilizer)
