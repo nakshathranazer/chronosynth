@@ -1,0 +1,14 @@
+{
+  "surface_code": {
+    "distance": 5,
+    "layout": "rotated",
+    "data_qubits": 25,
+    "x_stabilizers": 12,
+    "z_stabilizers": 12,
+    "syndrome_bits_per_round": 24
+  },
+  "noise_model": {
+    "depolarizing_probability": 0.001,
+    "measurement_error_probability": 0.005
+  }
+}

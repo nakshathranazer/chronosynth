@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.15)
+project(chronosynth_minimal LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Only need nlohmann_json (header-only) and Z3 (system)
+find_package(nlohmann_json REQUIRED)
+
+# Optionally find Z3 if you plan to add it later, but not needed for this test
+# find_package(Z3 REQUIRED)
+
+add_executable(test_qec_schedule_parser
+    tests/unit/cpp/test_qec_schedule_parser.cpp
+    src/qec_schedule_parser.cpp
+)
+
+target_include_directories(test_qec_schedule_parser PRIVATE include)
+target_link_libraries(test_qec_schedule_parser nlohmann_json::nlohmann_json)
+
+enable_testing()
+add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)

@@ -1,0 +1,4 @@
+/home/msi/Combination/mockturtle-master/chronosynth_minimal/build/CMakeFiles/test_qec_schedule_parser.dir
+/home/msi/Combination/mockturtle-master/chronosynth_minimal/build/CMakeFiles/test.dir
+/home/msi/Combination/mockturtle-master/chronosynth_minimal/build/CMakeFiles/edit_cache.dir
+/home/msi/Combination/mockturtle-master/chronosynth_minimal/build/CMakeFiles/rebuild_cache.dir
