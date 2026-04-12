@@ -26,7 +26,16 @@ add_executable(test_timing_budget
 
 target_include_directories(test_timing_budget PRIVATE include)
 # No extra libraries needed (only STL)
+# Task 4: Continuous measurement round
+add_executable(test_continuous_measurement
+    tests/unit/cpp/test_continuous_measurement.cpp
+    src/phase0/continuous_measurement.cpp
+)
+target_include_directories(test_continuous_measurement PRIVATE include)
+
+
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
 
 add_test(NAME test_timing_budget COMMAND test_timing_budget)
+add_test(NAME test_continuous_measurement COMMAND test_continuous_measurement)
