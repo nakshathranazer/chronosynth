@@ -48,6 +48,19 @@ add_executable(test_qec_validator
 target_include_directories(test_qec_validator PRIVATE include)
 target_link_libraries(test_qec_validator nlohmann_json::nlohmann_json)
 
+# Task 7: FPGA Hardware Model
+add_library(chronosynth_fpga_model STATIC
+    src/hardware/fpga_model.cpp
+)
+target_include_directories(chronosynth_fpga_model PUBLIC include)
+
+add_executable(test_fpga_model
+    tests/unit/cpp/test_fpga_model.cpp
+)
+target_link_libraries(test_fpga_model chronosynth_fpga_model)
+target_include_directories(test_fpga_model PRIVATE include)
+
+
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
 
@@ -56,4 +69,6 @@ add_test(NAME test_continuous_measurement COMMAND test_continuous_measurement)
 add_test(NAME test_chronolr_stabilizer COMMAND test_chronolr_stabilizer)
 
 add_test(NAME test_qec_validator COMMAND test_qec_validator)
+
+add_test(NAME test_fpga_model COMMAND test_fpga_model)
 
