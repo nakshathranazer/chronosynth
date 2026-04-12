@@ -1,9 +1,11 @@
 #include <iostream>
 #include <cassert>
+#include <string>
 #include "chronosynth/phase2/scheduling/qec_schedule_parser.h"
 
 int main() {
-    const std::string json_path = "hardware_models/qec/surface_code_d5.json";
+    // Use the path from the source directory (passed via CMake)
+    const std::string json_path = std::string(PROJECT_SOURCE_DIR) + "/hardware_models/qec/surface_code_d5.json";
     try {
         auto sched = chronosynth::phase2::parseQECSpecToSchedule(json_path);
         std::cout << "Round deadline: " << sched.round_deadline_ns << " ns\n";

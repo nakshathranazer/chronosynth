@@ -14,9 +14,19 @@ add_executable(test_qec_schedule_parser
     tests/unit/cpp/test_qec_schedule_parser.cpp
     src/qec_schedule_parser.cpp
 )
-
+target_compile_definitions(test_qec_schedule_parser PRIVATE PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(test_qec_schedule_parser PRIVATE include)
 target_link_libraries(test_qec_schedule_parser nlohmann_json::nlohmann_json)
 
+
+add_executable(test_timing_budget
+    tests/unit/cpp/test_timing_budget.cpp
+    src/phase0/timing_budget.cpp
+)
+
+target_include_directories(test_timing_budget PRIVATE include)
+# No extra libraries needed (only STL)
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
+
+add_test(NAME test_timing_budget COMMAND test_timing_budget)
