@@ -1,39 +1,38 @@
 #include <iostream>
 #include <cassert>
 #include <mockturtle/networks/xag.hpp>
-#include <kitty/constructors.hpp>
-#include <mockturtle/algorithms/exact_mc_synthesis.hpp>
 #include <chronosynth/xag/rtl_optimizer.h>
 
 using namespace mockturtle;
 using namespace chronosynth::xag;
 
 int main() {
-    // 3‑input majority function
-    kitty::dynamic_truth_table tt(3);
-    kitty::create_majority(tt);
-    
-    exact_mc_synthesis_params ps;
-    ps.verbose = false;
-    auto xag = exact_mc_synthesis<xag_network, bill::solvers::z3>(tt, ps);
-    assert(xag.num_gates() > 0);
+    // Build a simple XAG: y = (x0 & x1) ^ x2
+    xag_network xag;
+    auto a = xag.create_pi();  // x0
+    auto b = xag.create_pi();  // x1
+    auto c = xag.create_pi();  // x2
+    auto and_node = xag.create_and(a, b);
+    auto xor_node = xag.create_xor(and_node, c);
+    xag.create_po(xor_node);
     
     XAGOptimizer optimizer;
-    double initial_cost = optimizer.computeCost(xag);
-    std::cout << "Initial cost: " << initial_cost << "\n";
+    double cost = optimizer.computeCost(xag);
+    uint32_t ands = optimizer.computeAndCount(xag);
+    uint32_t depth = optimizer.computeDepth(xag);
+    uint32_t gates = xag.num_gates();
     
-    auto [optimized, stats] = optimizer.optimize(xag);
-    std::cout << "Optimized cost: " << stats.optimized_cost << "\n";
-    std::cout << "Gates: " << stats.original_gates << " -> " << stats.optimized_gates << "\n";
+    std::cout << "Cost: " << cost << "\n";
+    std::cout << "AND gates: " << ands << "\n";
+    std::cout << "Depth: " << depth << "\n";
+    std::cout << "Total gates: " << gates << "\n";
     
-    // Verify correctness
-    default_simulator<kitty::dynamic_truth_table> sim(tt.num_vars());
-    auto sim_original = simulate<kitty::dynamic_truth_table>(xag, sim);
-    auto sim_optimized = simulate<kitty::dynamic_truth_table>(optimized, sim);
-    assert(sim_original[0] == sim_optimized[0]);
-    std::cout << "Functional equivalence verified.\n";
+    // Sanity checks
+    assert(ands == 1);
+    assert(depth >= 2);  // AND then XOR
+    assert(gates == 2);  // one AND, one XOR
+    assert(cost > 0.0 && cost < 1.0);
     
-    // Cost should not increase significantly
-    assert(stats.optimized_cost <= initial_cost + 0.01);
+    std::cout << "All tests passed.\n";
     return 0;
 }

@@ -90,12 +90,14 @@ target_link_libraries(test_region_detector chronosynth_analysis)
 
 # ---------- Task 10: Feedforward detector ----------
 add_library(chronosynth_xag_ff STATIC src/xag/feedforward_detector.cpp)
+target_compile_options(chronosynth_xag_ff PRIVATE -fPIC)
 add_executable(test_feedforward_detector tests/unit/cpp/xag/test_feedforward_detector.cpp)
 target_link_libraries(test_feedforward_detector chronosynth_xag_ff)
 
 
 # ---------- Task 11: RTL‑aware XAG optimizer (needs Z3 and mockturtle) ----------
 add_library(chronosynth_xag_opt STATIC src/xag/rtl_optimizer.cpp)
+target_compile_options(chronosynth_xag_opt PRIVATE -fPIC)
 target_include_directories(chronosynth_xag_opt PUBLIC ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR} include)
 target_link_libraries(chronosynth_xag_opt ${Z3_LIBRARIES})
 # Disable Nauty (required by percy) – same as in mockturtle experiments
@@ -112,6 +114,17 @@ target_compile_definitions(xag_analyzer PRIVATE FMT_HEADER_ONLY)
 target_link_libraries(xag_analyzer chronosynth_xag_ff chronosynth_xag_opt nlohmann_json::nlohmann_json)
 target_include_directories(xag_analyzer PRIVATE include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
 
+
+# Python bindings for XAG analysis (Option B)
+set(pybind11_DIR "/home/msi/Combination/mockturtle-master/lib/tweedledum/external/pybind11/share/cmake/pybind11")
+find_package(pybind11 CONFIG REQUIRED)
+pybind11_add_module(chronosynth_xag src/xag/pybind_xag.cpp)
+target_compile_definitions(chronosynth_xag PRIVATE FMT_HEADER_ONLY)
+target_link_libraries(chronosynth_xag PRIVATE chronosynth_xag_ff chronosynth_xag_opt)
+target_include_directories(chronosynth_xag PRIVATE include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
+set_target_properties(chronosynth_xag PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+#add_dependencies(test_grover_chronosynth chronosynth_xag)
+
 # ---------- Register all tests ----------
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
@@ -124,3 +137,8 @@ add_test(NAME test_control_hardware COMMAND test_control_hardware)
 add_test(NAME test_region_detector COMMAND test_region_detector)
 add_test(NAME test_feedforward_detector COMMAND test_feedforward_detector)
 add_test(NAME test_rtl_optimizer COMMAND test_rtl_optimizer)
+
+# End‑to‑end test for Tasks 10 & 11 (feedforward + RTL cost + Grover)
+add_test(NAME test_grover_chronosynth
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_grover_chronosynth.sh
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
