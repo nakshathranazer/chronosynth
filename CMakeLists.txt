@@ -59,6 +59,13 @@ add_executable(test_fpga_model
 )
 target_link_libraries(test_fpga_model chronosynth_fpga_model)
 target_include_directories(test_fpga_model PRIVATE include)
+# Task 8: ControlHardware abstract class (HAL)
+add_executable(test_control_hardware
+    tests/unit/cpp/test_control_hardware.cpp
+)
+target_include_directories(test_control_hardware PRIVATE include)
+# No linking required (pure header-only for the abstract class)
+
 
 
 enable_testing()
@@ -71,4 +78,5 @@ add_test(NAME test_chronolr_stabilizer COMMAND test_chronolr_stabilizer)
 add_test(NAME test_qec_validator COMMAND test_qec_validator)
 
 add_test(NAME test_fpga_model COMMAND test_fpga_model)
+add_test(NAME test_control_hardware COMMAND test_control_hardware)
 
