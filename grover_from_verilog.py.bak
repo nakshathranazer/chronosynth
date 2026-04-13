@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+import sys
+import json
+import numpy as np
+from tweedledum.classical import mockturtle
+from tweedledum.synthesis import xag_synth
+from tweedledum.converters_qiskit import tweedledum_to_qiskit_qc_safe
+from qiskit import QuantumCircuit, transpile
+from qiskit_aer import Aer
+from qiskit.algorithms import Grover, AmplificationProblem
+import sys
+sys.path.insert(0, '/home/msi/Combination/mockturtle-master/lib/tweedledum/python')
+def verilog_to_phase_oracle(verilog_file):
+    """Load Verilog, build phase oracle circuit."""
+    xag = mockturtle.read_verilog(verilog_file)
+    oracle_circuit = xag_synth(xag)
+    oracle_qc = tweedledum_to_qiskit_qc_safe(oracle_circuit)
+    n_data = oracle_qc.num_qubits - 1   # assume last qubit is ancilla/output
+    # Build phase oracle: |x>|0> -> (-1)^f(x)|x>|0>
+    phase_qc = QuantumCircuit(oracle_qc.num_qubits)
+    phase_qc.append(oracle_qc, range(oracle_qc.num_qubits))
+    phase_qc.z(n_data)                     # flip phase if f(x)=1
+    phase_qc.append(oracle_qc.inverse(), range(oracle_qc.num_qubits))
+    return phase_qc, n_data
+
+def main():
+    if len(sys.argv) != 2:
+        print("Usage: grover_from_verilog.py <verilog_file.v>")
+        sys.exit(1)
+    verilog_file = sys.argv[1]
+    
+    # Build phase oracle
+    oracle, n_data = verilog_to_phase_oracle(verilog_file)
+    print(f"Oracle built: {oracle.num_qubits} qubits, depth={oracle.depth()}")
+    
+    # Amplification problem (oracle already marks solutions by phase flip)
+    problem = AmplificationProblem(oracle=oracle, is_good_state=None)
+    grover = Grover()
+    result = grover.amplify(problem)
+    
+    # Simulate to get solution counts
+    backend = Aer.get_backend('qasm_simulator')
+    circuit = result.circuit
+    transpiled = transpile(circuit, backend)
+    counts = backend.run(transpiled, shots=1024).result().get_counts()
+    
+    # Metrics
+    metrics = {
+        "verilog_file": verilog_file,
+        "oracle_qubits": oracle.num_qubits,
+        "oracle_depth": oracle.depth(),
+        "grover_circuit_depth": circuit.depth(),
+        "grover_circuit_gates": circuit.size(),
+        "grover_iterations": result.iterations,
+        "top_solution": max(counts, key=counts.get) if counts else None,
+        "solution_counts": counts
+    }
+    print(json.dumps(metrics, indent=2))
+    
+    # Also save to file for later use
+    with open("grover_metrics.json", "w") as f:
+        json.dump(metrics, f, indent=2)
+
+if __name__ == "__main__":
+    main()
