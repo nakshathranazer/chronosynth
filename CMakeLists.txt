@@ -65,6 +65,18 @@ add_executable(test_control_hardware
 )
 target_include_directories(test_control_hardware PRIVATE include)
 # No linking required (pure header-only for the abstract class)
+# Task 9: Classical region detector
+add_library(chronosynth_analysis STATIC
+    src/analysis/region_detector.cpp
+)
+target_include_directories(chronosynth_analysis PUBLIC include)
+
+add_executable(test_region_detector
+    tests/unit/cpp/test_region_detector.cpp
+)
+target_link_libraries(test_region_detector chronosynth_analysis)
+target_include_directories(test_region_detector PRIVATE include)
+
 
 
 
@@ -79,4 +91,5 @@ add_test(NAME test_qec_validator COMMAND test_qec_validator)
 
 add_test(NAME test_fpga_model COMMAND test_fpga_model)
 add_test(NAME test_control_hardware COMMAND test_control_hardware)
+add_test(NAME test_region_detector COMMAND test_region_detector)
 
