@@ -96,7 +96,11 @@ target_link_libraries(test_feedforward_detector chronosynth_xag_ff)
 
 
 # ---------- Task 11: RTL‑aware XAG optimizer (needs Z3 and mockturtle) ----------
-add_library(chronosynth_xag_opt STATIC src/xag/rtl_optimizer.cpp)
+   
+add_library(chronosynth_xag_opt STATIC
+    src/xag/rtl_optimizer.cpp
+    src/xag/path_compression.cpp
+)
 target_compile_options(chronosynth_xag_opt PRIVATE -fPIC)
 target_include_directories(chronosynth_xag_opt PUBLIC ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR} include)
 target_link_libraries(chronosynth_xag_opt ${Z3_LIBRARIES})
@@ -125,6 +129,14 @@ target_include_directories(chronosynth_xag PRIVATE include ${MOCKTURTLE_INCLUDE_
 set_target_properties(chronosynth_xag PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 #add_dependencies(test_grover_chronosynth chronosynth_xag)
 
+
+
+# Task 12: Path compression test
+add_executable(test_path_compression tests/unit/cpp/xag/test_path_compression.cpp)
+target_link_libraries(test_path_compression chronosynth_xag_opt)
+target_include_directories(test_path_compression PRIVATE include)
+
+
 # ---------- Register all tests ----------
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
@@ -142,3 +154,4 @@ add_test(NAME test_rtl_optimizer COMMAND test_rtl_optimizer)
 add_test(NAME test_grover_chronosynth
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_grover_chronosynth.sh
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME test_path_compression COMMAND test_path_compression)

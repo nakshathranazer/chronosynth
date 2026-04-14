@@ -3,7 +3,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="$SCRIPT_DIR/build"
 MOCKTURTLE_BUILD="/home/msi/Combination/mockturtle-master/build"
-# Use the Python from your conda environment (which has numpy and all dependencies)
+# Use Python from your tweedle_build conda environment
 PYTHON_EXE="/home/msi/anaconda3/envs/tweedle_build/bin/python"
 
 # 1. Generate Verilog file using xag_full

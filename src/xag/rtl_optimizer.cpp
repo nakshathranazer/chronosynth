@@ -1,6 +1,7 @@
 #include "chronosynth/xag/rtl_optimizer.h"
 #include <mockturtle/algorithms/cleanup.hpp>
 #include <mockturtle/views/depth_view.hpp>
+#include "chronosynth/xag/path_compression.h"
 #include <algorithm>
 
 namespace chronosynth::xag {
@@ -69,6 +70,7 @@ std::pair<mockturtle::xag_network, OptimizationStats> XAGOptimizer::optimize(con
     
     // No actual optimizations to avoid heavy dependencies
     mockturtle::xag_network opt = xag;
+    opt = xag_path_compression(opt);
     
     stats.optimized_gates = opt.num_gates();
     stats.optimized_and_gates = computeAndCount(opt);

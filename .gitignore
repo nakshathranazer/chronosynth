@@ -11,3 +11,8 @@ Makefile
 cmake_install.cmake
 CTestTestfile.cmake
 Testing/
+*.v
+*.csv
+*.json
+*.bak
+*.tmp
