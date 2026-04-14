@@ -100,6 +100,8 @@ target_link_libraries(test_feedforward_detector chronosynth_xag_ff)
 add_library(chronosynth_xag_opt STATIC
     src/xag/rtl_optimizer.cpp
     src/xag/path_compression.cpp
+    src/xag/congestion_model.cpp
+    src/xag/control_ir.cpp
 )
 target_compile_options(chronosynth_xag_opt PRIVATE -fPIC)
 target_include_directories(chronosynth_xag_opt PUBLIC ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR} include)
@@ -136,7 +138,13 @@ add_executable(test_path_compression tests/unit/cpp/xag/test_path_compression.cp
 target_link_libraries(test_path_compression chronosynth_xag_opt)
 target_include_directories(test_path_compression PRIVATE include)
 
+#Task 13: 
+add_executable(test_congestion_model tests/unit/cpp/xag/test_congestion_model.cpp)
+target_link_libraries(test_congestion_model chronosynth_xag_opt)
+target_include_directories(test_congestion_model PRIVATE include)
 
+
+# Task 14: Control‑Annotated IR exporter
 # ---------- Register all tests ----------
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
@@ -155,3 +163,21 @@ add_test(NAME test_grover_chronosynth
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_grover_chronosynth.sh
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME test_path_compression COMMAND test_path_compression)
+
+add_test(NAME test_congestion_model COMMAND test_congestion_model)
+
+# Task 14: Control‑Annotated IR exporter
+
+# Task 14: Control‑Annotated IR exporter
+
+# Task 14: Control‑Annotated IR exporter
+
+# Task 14: Control‑Annotated IR exporter (include feedforward source to resolve linking)
+add_executable(control_ir_export 
+    src/xag/control_ir_export.cpp
+    src/xag/control_ir.cpp
+    src/xag/feedforward_detector.cpp
+)
+target_compile_definitions(control_ir_export PRIVATE FMT_HEADER_ONLY)
+target_link_libraries(control_ir_export chronosynth_xag_opt nlohmann_json::nlohmann_json)
+target_include_directories(control_ir_export PRIVATE include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
