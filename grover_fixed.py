@@ -5,7 +5,12 @@ import math
 import numpy as np
 import tempfile
 import os
-from tweedledum.classical import mockturtle
+
+# Robust import for tweedledum
+try:
+    from tweedledum.classical import mockturtle
+except ImportError:
+    from tweedledum import mockturtle
 from tweedledum.synthesis import xag_synth
 from tweedledum.converters_qiskit import tweedledum_to_qiskit_qc_safe, qiskit_qc_to_tweedledum
 from qiskit import QuantumCircuit, transpile
@@ -50,12 +55,10 @@ def verify_oracle(oracle_qc, n, truth_table):
 
 def analyze_qiskit_circuit(qc):
     """Compute Chronosynth metrics (feedforward + RTL cost) for a Qiskit circuit."""
-    # Convert Qiskit circuit to XAG and write temporary Verilog
     xag = qiskit_qc_to_tweedledum(qc)
     with tempfile.NamedTemporaryFile(mode='w', suffix='.v', delete=False) as f:
         verilog_file = f.name
         mockturtle.write_verilog(xag, verilog_file)
-    # Load into Chronosynth
     xag_cpp = chronosynth_xag.load_verilog(verilog_file)
     metrics = chronosynth_xag.analyze_xag(xag_cpp)
     os.unlink(verilog_file)
@@ -67,7 +70,6 @@ def build_grover_circuit(oracle, n, iterations=1):
         qc.h(i)
     for _ in range(iterations):
         qc.append(oracle, range(oracle.num_qubits))
-        # Diffuser on data qubits
         for i in range(n):
             qc.h(i)
             qc.x(i)
@@ -88,12 +90,10 @@ def main():
     verilog_file = sys.argv[1]
     hex_tt = sys.argv[2] if len(sys.argv) > 2 else None
 
-    # Build phase oracle from Verilog
     oracle, n = verilog_to_phase_oracle(verilog_file)
     print(f"Oracle built: {oracle.num_qubits} qubits, depth={oracle.depth()}")
     print(f"Number of data qubits: {n}")
 
-    # Verify oracle if truth table provided
     if hex_tt:
         truth_table = compute_truth_table_from_hex(hex_tt, n)
         print("Verifying oracle...")
@@ -107,14 +107,11 @@ def main():
     else:
         satisfying = None
 
-    # --- Chronosynth analysis on the original Qiskit circuit (from Verilog) ---
-    # First, load the original XAG from the same Verilog file
     xag_orig = chronosynth_xag.load_verilog(verilog_file)
     chrono_metrics = chronosynth_xag.analyze_xag(xag_orig)
     print("\n=== Chronosynth Metrics ===")
     print(json.dumps(chrono_metrics, indent=2))
 
-    # Run Grover
     iterations = 1
     qc = build_grover_circuit(oracle, n, iterations)
     print(f"\nGrover circuit depth: {qc.depth()}, gates: {qc.size()}")
@@ -134,7 +131,6 @@ def main():
             for k, v in sorted(counts.items(), key=lambda x: x[1], reverse=True)[:5]:
                 print(f"  {k}: {v}")
 
-    # Save combined metrics
     combined = {
         "grover": {
             "top_solution": top,

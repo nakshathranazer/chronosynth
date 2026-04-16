@@ -6,6 +6,7 @@
 #include <chronosynth/xag/feedforward_detector.h>
 #include <chronosynth/xag/rtl_optimizer.h>
 #include <nlohmann/json.hpp>
+#include "chronosynth/xag/congestion_model.h"
 
 using json = nlohmann::json;
 
@@ -35,6 +36,11 @@ int main(int argc, char* argv[]) {
     j["depth"] = depth;
     j["feedforward_nodes"] = ff_nodes.size();
     j["rtl_cost"] = cost;
+    auto congestion = chronosynth::xag::compute_congestion_metrics(xag);
+    j["fanout_penalty"] = congestion.fanout_penalty;
+    j["avg_manhattan_distance"] = congestion.avg_manhattan_distance;
+    j["memory_port_penalty"] = congestion.memory_port_penalty;
     std::cout << j.dump(2) << std::endl;
     return 0;
 }
+#include "chronosynth/xag/congestion_model.h"
