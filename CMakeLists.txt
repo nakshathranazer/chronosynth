@@ -8,12 +8,29 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(nlohmann_json REQUIRED)
 find_package(Z3 REQUIRED)
 
+# Optional: MLIR for dialect generation (Task 16)
+option(CHRONOSYNTH_USE_MLIR "Enable MLIR dialect generation" OFF)
+if(CHRONOSYNTH_USE_MLIR)
+    find_package(LLVM 23.0 REQUIRED CONFIG)
+    find_package(MLIR REQUIRED CONFIG)
+    message(STATUS "MLIR enabled: ${MLIR_INCLUDE_DIRS}")
+    # Try to locate MLIR's CMake modules
+    set(MLIR_CMAKE_DIR "${MLIR_DIR}/../cmake/mlir")
+    if(EXISTS "${MLIR_CMAKE_DIR}/AddMLIR.cmake")
+        list(APPEND CMAKE_MODULE_PATH ${MLIR_CMAKE_DIR})
+        include(AddMLIR)
+    else()
+        message(WARNING "MLIR CMake modules (AddMLIR) not found; skipping TableGen generation")
+        set(CHRONOSYNTH_MLIR_GEN OFF)
+    endif()
+endif()
+
 # Paths to mockturtle and its dependencies
 set(MOCKTURTLE_ROOT "/home/msi/Combination/mockturtle-master")
 set(MOCKTURTLE_INCLUDE ${MOCKTURTLE_ROOT}/include)
 set(MOCKTURTLE_LIB ${MOCKTURTLE_ROOT}/lib)
 
-# List of dependency include directories (from mockturtle's lib folder)
+# List of dependency include directories
 set(MOCKTURTLE_DEP_INCLUDES
     ${MOCKTURTLE_LIB}/kitty
     ${MOCKTURTLE_LIB}/parallel_hashmap
@@ -31,15 +48,22 @@ set(MOCKTURTLE_DEP_INCLUDES
     ${MOCKTURTLE_LIB}/tweedledum/include
 )
 
-# Global include directories (for all targets) – including project's own include/
+# Global include directories
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${MOCKTURTLE_INCLUDE}
     ${MOCKTURTLE_DEP_INCLUDES}
 )
 
-# Link directory (if any static library exists)
+if(CHRONOSYNTH_USE_MLIR)
+    include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
+endif()
+
+# Link directories
 link_directories(${MOCKTURTLE_ROOT}/build)
+if(CHRONOSYNTH_USE_MLIR)
+    link_directories(${LLVM_LIBRARY_DIRS} ${MLIR_LIBRARY_DIRS})
+endif()
 
 # ---------- Task 2: QEC schedule parser ----------
 add_executable(test_qec_schedule_parser
@@ -94,9 +118,7 @@ target_compile_options(chronosynth_xag_ff PRIVATE -fPIC)
 add_executable(test_feedforward_detector tests/unit/cpp/xag/test_feedforward_detector.cpp)
 target_link_libraries(test_feedforward_detector chronosynth_xag_ff)
 
-
-# ---------- Task 11: RTL‑aware XAG optimizer (needs Z3 and mockturtle) ----------
-   
+# ---------- Task 11: RTL‑aware XAG optimizer ----------
 add_library(chronosynth_xag_opt STATIC
     src/xag/rtl_optimizer.cpp
     src/xag/path_compression.cpp
@@ -107,7 +129,6 @@ add_library(chronosynth_xag_opt STATIC
 target_compile_options(chronosynth_xag_opt PRIVATE -fPIC)
 target_include_directories(chronosynth_xag_opt PUBLIC ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR} include)
 target_link_libraries(chronosynth_xag_opt ${Z3_LIBRARIES})
-# Disable Nauty (required by percy) – same as in mockturtle experiments
 target_compile_definitions(chronosynth_xag_opt PRIVATE DISABLE_NAUTY)
 
 add_executable(test_rtl_optimizer tests/unit/cpp/xag/test_rtl_optimizer.cpp)
@@ -121,8 +142,7 @@ target_compile_definitions(xag_analyzer PRIVATE FMT_HEADER_ONLY)
 target_link_libraries(xag_analyzer chronosynth_xag_ff chronosynth_xag_opt nlohmann_json::nlohmann_json)
 target_include_directories(xag_analyzer PRIVATE include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
 
-
-# Python bindings for XAG analysis (Option B)
+# Python bindings for XAG analysis
 set(pybind11_DIR "/home/msi/Combination/mockturtle-master/lib/tweedledum/external/pybind11/share/cmake/pybind11")
 find_package(pybind11 CONFIG REQUIRED)
 pybind11_add_module(chronosynth_xag src/xag/pybind_xag.cpp)
@@ -130,24 +150,18 @@ target_compile_definitions(chronosynth_xag PRIVATE FMT_HEADER_ONLY)
 target_link_libraries(chronosynth_xag PRIVATE chronosynth_xag_ff chronosynth_xag_opt)
 target_include_directories(chronosynth_xag PRIVATE include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
 set_target_properties(chronosynth_xag PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
-#add_dependencies(test_grover_chronosynth chronosynth_xag)
-
-
 
 # Task 12: Path compression test
 add_executable(test_path_compression tests/unit/cpp/xag/test_path_compression.cpp)
 target_link_libraries(test_path_compression chronosynth_xag_opt)
 target_include_directories(test_path_compression PRIVATE include)
 
-#Task 13: 
+# Task 13: Congestion model test
 add_executable(test_congestion_model tests/unit/cpp/xag/test_congestion_model.cpp)
 target_link_libraries(test_congestion_model chronosynth_xag_opt)
 target_include_directories(test_congestion_model PRIVATE include)
 
-
 # Task 14: Control‑Annotated IR exporter
-
-# Task 14: Control‑Annotated IR exporter (include feedforward source to resolve linking)
 add_executable(control_ir_export 
     src/xag/control_ir_export.cpp
     src/xag/control_ir.cpp
@@ -157,10 +171,29 @@ add_executable(control_ir_export
 target_compile_definitions(control_ir_export PRIVATE FMT_HEADER_ONLY)
 target_link_libraries(control_ir_export chronosynth_xag_opt nlohmann_json::nlohmann_json)
 target_include_directories(control_ir_export PRIVATE include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
+
 # Task 15: Transformation acceptance test
 add_executable(test_transformation_acceptance tests/unit/cpp/xag/test_transformation_acceptance.cpp)
 target_link_libraries(test_transformation_acceptance chronosynth_xag_opt)
 target_include_directories(test_transformation_acceptance PRIVATE include)
+
+# ---------- Task 16: MLIR dialect generation (optional) ----------
+if(CHRONOSYNTH_USE_MLIR AND COMMAND mlir_tablegen)
+    # Ensure the dialect directory exists
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include/chronosynth/Dialect)
+    # Set the TableGen source
+    set(LLVM_TARGET_DEFINITIONS ${CMAKE_CURRENT_SOURCE_DIR}/include/chronosynth/Dialect/ChronoDialect.td)
+    mlir_tablegen(ChronoDialect.h.inc -gen-dialect-decls)
+    mlir_tablegen(ChronoDialect.cpp.inc -gen-dialect-defs)
+    mlir_tablegen(ChronoOps.h.inc -gen-op-decls)
+    mlir_tablegen(ChronoOps.cpp.inc -gen-op-defs)
+    add_public_tablegen_target(ChronoDialectGen)
+    # Add the generated include directory
+    include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
+elseif(CHRONOSYNTH_USE_MLIR)
+    message(STATUS "MLIR TableGen generation skipped: mlir_tablegen not available")
+endif()
+
 # ---------- Register all tests ----------
 enable_testing()
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
@@ -173,16 +206,11 @@ add_test(NAME test_control_hardware COMMAND test_control_hardware)
 add_test(NAME test_region_detector COMMAND test_region_detector)
 add_test(NAME test_feedforward_detector COMMAND test_feedforward_detector)
 add_test(NAME test_rtl_optimizer COMMAND test_rtl_optimizer)
-
-# End‑to‑end test for Tasks 10 & 11 (feedforward + RTL cost + Grover)
-add_test(NAME test_grover_chronosynth
-         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_grover_chronosynth.sh
-         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME test_path_compression COMMAND test_path_compression)
-
 add_test(NAME test_congestion_model COMMAND test_congestion_model)
 add_test(NAME test_transformation_acceptance COMMAND test_transformation_acceptance)
 
-
-
-
+# End‑to‑end test for Tasks 10 & 11
+add_test(NAME test_grover_chronosynth
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_grover_chronosynth.sh
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
