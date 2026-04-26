@@ -46,7 +46,7 @@ void validateQECSpec(const nlohmann::json& spec) {
     }
 
     // (Optional) Check ancilla count: for distance 5 rotated, there are 24 ancillas.
-    // Not in JSON, but we can note it.
+    // Not in JSON,
 }
 
 void validateQECSpecFromFile(const std::string& jsonFilePath) {
