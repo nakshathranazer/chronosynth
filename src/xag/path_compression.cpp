@@ -65,7 +65,7 @@ mockturtle::xag_network xag_path_compression(const mockturtle::xag_network& xag)
                         }
                     });
                 } else {
-                    // Not XOR? Should not happen because we only push XOR nodes.
+                    // Not XOR? Should not happen because only pushing of XOR nodes is expected.
                 }
             }
             // XOR all leaf signals
