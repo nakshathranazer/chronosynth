@@ -45,7 +45,7 @@ CongestionMetrics compute_congestion_metrics(const mockturtle::xag_network& xag)
     });
     for (const auto& [lvl, nodes] : nodes_at_level) {
         if (nodes.size() > 1) {
-            // For each pair of nodes at the same level, add a penalty (quadratic? linear approximation)
+            // For each pair of nodes at the same level, add a penalty (quadratic // linear approximation)
             metrics.memory_port_penalty += (nodes.size() - 1);
         }
     }
