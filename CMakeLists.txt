@@ -214,3 +214,13 @@ add_test(NAME test_transformation_acceptance COMMAND test_transformation_accepta
 add_test(NAME test_grover_chronosynth
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_grover_chronosynth.sh
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+# Task 17: Resource validation (memory‑mapped peripheral driver principle)
+if(CHRONOSYNTH_USE_MLIR)
+    add_library(chronosynth_dialect STATIC
+        src/Dialect/ChronoDialect.cpp
+        src/Dialect/ResourceValidation.cpp
+    )
+    target_include_directories(chronosynth_dialect PUBLIC include)
+    target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
+endif()
