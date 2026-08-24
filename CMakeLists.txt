@@ -239,3 +239,11 @@ add_test(NAME test_control_ir COMMAND test_control_ir)
 add_executable(test_chrono_dialect tests/unit/cpp/test_chrono_dialect.cpp)
 target_include_directories(test_chrono_dialect PRIVATE include)
 add_test(NAME test_chrono_dialect COMMAND test_chrono_dialect)
+
+# Ensure test_chrono_dialect can find ChronoDialect.td
+target_compile_definitions(test_chrono_dialect PRIVATE PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+
+# Task 19: Decoder model test
+add_executable(test_decoder_model tests/unit/cpp/test_decoder_model.cpp)
+target_include_directories(test_decoder_model PRIVATE include)
+add_test(NAME test_decoder_model COMMAND test_decoder_model)

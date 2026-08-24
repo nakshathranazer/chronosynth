@@ -151,3 +151,37 @@ def ParallelOp : ChronoOp<"parallel"> {
 }
 
 #endif // CHRONO_DIALECT_TD
+
+// ---------- Decoder Operations ----------
+def ExpectOp : ChronoOp<"expect"> {
+  let summary = "Wait for decoder response (inter‑FPGA communication)";
+  let description = [{
+    Models the expectation that a decoder result will arrive after a certain latency.
+    Typically used after `chrono.send`. The operation carries a latency (600 ns default)
+    and an optional deadline (850 ns default).
+  }];
+  let arguments = (ins
+    LatencyAttr:$latency,
+    ResourceAttr:$resource,
+    OptionalAttr<DeadlineAttr>:$deadline,
+    AnyType:$send_handle   // reference to the sent syndrome
+  );
+  let results = (outs AnyType:$decoder_result);
+}
+
+// ---------- Decoder Operations ----------
+def ExpectOp : ChronoOp<"expect"> {
+  let summary = "Wait for decoder response (inter‑FPGA communication)";
+  let description = [{
+    Models the expectation that a decoder result will arrive after a certain latency.
+    Typically used after `chrono.send`. The operation carries a latency (600 ns default)
+    and an optional deadline (850 ns default).
+  }];
+  let arguments = (ins
+    LatencyAttr:$latency,
+    ResourceAttr:$resource,
+    OptionalAttr<DeadlineAttr>:$deadline,
+    AnyType:$send_handle
+  );
+  let results = (outs AnyType:$decoder_result);
+}
