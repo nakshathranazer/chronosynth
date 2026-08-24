@@ -224,3 +224,13 @@ if(CHRONOSYNTH_USE_MLIR)
     target_include_directories(chronosynth_dialect PUBLIC include)
     target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
 endif()
+
+# Task 17: Resource validation (memory‑mapped peripheral driver principle)
+if(CHRONOSYNTH_USE_MLIR)
+    add_library(chronosynth_dialect STATIC
+        src/Dialect/ChronoDialect.cpp
+        src/Dialect/ResourceValidation.cpp
+    )
+    target_include_directories(chronosynth_dialect PUBLIC include)
+    target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
+endif()
