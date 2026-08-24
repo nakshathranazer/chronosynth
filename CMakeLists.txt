@@ -234,3 +234,8 @@ add_executable(test_control_ir tests/unit/cpp/test_control_ir.cpp)
 target_link_libraries(test_control_ir chronosynth_xag_opt chronosynth_xag_ff nlohmann_json::nlohmann_json)
 target_include_directories(test_control_ir PRIVATE include)
 add_test(NAME test_control_ir COMMAND test_control_ir)
+
+# Task 16: Explicit test for ChronoDialect.td presence and content
+add_executable(test_chrono_dialect tests/unit/cpp/test_chrono_dialect.cpp)
+target_include_directories(test_chrono_dialect PRIVATE include)
+add_test(NAME test_chrono_dialect COMMAND test_chrono_dialect)
