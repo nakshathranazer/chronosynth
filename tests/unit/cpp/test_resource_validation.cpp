@@ -1,23 +1,29 @@
 #include <iostream>
 #include <cassert>
+#include <unordered_set>
 #include <string>
 
-// Simple validation logic (same as in ChronoDialect.cpp)
-static bool isResourceNameValid(const std::string& name) {
-    return !name.empty() && name.find(' ') == std::string::npos;
+static const std::unordered_set<std::string> VALID_RESOURCES = {
+    "lut0", "lut1", "lut2",
+    "dsp_slice_0", "dsp_slice_1",
+    "bram_0", "bram_1"
+};
+
+static bool isResourceValid(const std::string& name) {
+    return !name.empty() && name.find(' ') == std::string::npos &&
+           VALID_RESOURCES.find(name) != VALID_RESOURCES.end();
 }
 
 int main() {
-    // Valid resource names
-    assert(isResourceNameValid("lut0"));
-    assert(isResourceNameValid("dsp_slice_1"));
-    assert(isResourceNameValid("bram_2"));
-
-    // Invalid resource names
-    assert(!isResourceNameValid(""));
-    assert(!isResourceNameValid("lut 0"));
-    assert(!isResourceNameValid("dsp slice"));
-
-    std::cout << "All resource validation tests passed.\n";
+    // Valid resources
+    assert(isResourceValid("lut0"));
+    assert(isResourceValid("dsp_slice_1"));
+    // Invalid (does not exist)
+    assert(!isResourceValid("lut5"));
+    assert(!isResourceValid("dsp_2"));
+    // Invalid (empty or spaces)
+    assert(!isResourceValid(""));
+    assert(!isResourceValid("lut 0"));
+    std::cout << "All resource validation tests passed (including existence).\n";
     return 0;
 }
