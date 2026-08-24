@@ -247,3 +247,16 @@ target_compile_definitions(test_chrono_dialect PRIVATE PROJECT_SOURCE_DIR="${CMA
 add_executable(test_decoder_model tests/unit/cpp/test_decoder_model.cpp)
 target_include_directories(test_decoder_model PRIVATE include)
 add_test(NAME test_decoder_model COMMAND test_decoder_model)
+
+# Task 20: Z3-based scheduler
+add_library(chronosynth_scheduler STATIC
+    src/scheduling/scheduler.cpp
+)
+target_include_directories(chronosynth_scheduler PUBLIC include)
+target_link_libraries(chronosynth_scheduler ${Z3_LIBRARIES})
+
+# Unit test for scheduler
+add_executable(test_scheduler tests/unit/cpp/test_scheduler.cpp)
+target_link_libraries(test_scheduler chronosynth_scheduler ${Z3_LIBRARIES})
+target_include_directories(test_scheduler PRIVATE include)
+add_test(NAME test_scheduler COMMAND test_scheduler)
