@@ -18,6 +18,7 @@ struct Operation {
     std::optional<uint64_t> jitter_ns;     // optional alignment requirement (start must be multiple of jitter)
     std::optional<std::string> memory_port; // optional memory port for arbitration
     std::vector<uint64_t> predecessors;    // ids of ops that must finish before this one
+    std::string opcode = "DIGITAL";        // opcode hint: PULSE, DIGITAL, MEASURE, FEEDBACK, WAIT
 };
 
 // A scheduled result.

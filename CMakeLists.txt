@@ -260,3 +260,26 @@ add_executable(test_scheduler tests/unit/cpp/test_scheduler.cpp)
 target_link_libraries(test_scheduler chronosynth_scheduler ${Z3_LIBRARIES})
 target_include_directories(test_scheduler PRIVATE include)
 add_test(NAME test_scheduler COMMAND test_scheduler)
+
+# Task 22: Greedy fallback scheduler (union‑find inspired)
+add_library(chronosynth_greedy STATIC
+    src/scheduling/greedy_scheduler.cpp
+)
+target_include_directories(chronosynth_greedy PUBLIC include)
+
+add_executable(test_greedy_scheduler tests/unit/cpp/test_greedy_scheduler.cpp)
+target_link_libraries(test_greedy_scheduler chronosynth_greedy)
+target_include_directories(test_greedy_scheduler PRIVATE include)
+add_test(NAME test_greedy_scheduler COMMAND test_greedy_scheduler)
+
+# Task 23: Control IR generator
+add_library(chronosynth_control STATIC
+    src/control/control_ir_generator.cpp
+)
+target_include_directories(chronosynth_control PUBLIC include)
+target_link_libraries(chronosynth_control nlohmann_json::nlohmann_json)
+
+add_executable(test_control_ir_generator tests/unit/cpp/test_control_ir_generator.cpp)
+target_link_libraries(test_control_ir_generator chronosynth_control)
+target_include_directories(test_control_ir_generator PRIVATE include)
+add_test(NAME test_control_ir_generator COMMAND test_control_ir_generator)
