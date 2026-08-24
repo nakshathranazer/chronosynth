@@ -234,3 +234,8 @@ if(CHRONOSYNTH_USE_MLIR)
     target_include_directories(chronosynth_dialect PUBLIC include)
     target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
 endif()
+
+# Task 17: Resource validation test (no MLIR required)
+add_executable(test_resource_validation tests/unit/cpp/test_resource_validation.cpp)
+target_include_directories(test_resource_validation PRIVATE include)
+add_test(NAME test_resource_validation COMMAND test_resource_validation)
