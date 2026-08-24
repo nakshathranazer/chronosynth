@@ -14,7 +14,6 @@ if(CHRONOSYNTH_USE_MLIR)
     find_package(LLVM 23.0 REQUIRED CONFIG)
     find_package(MLIR REQUIRED CONFIG)
     message(STATUS "MLIR enabled: ${MLIR_INCLUDE_DIRS}")
-    # Try to locate MLIR's CMake modules
     set(MLIR_CMAKE_DIR "${MLIR_DIR}/../cmake/mlir")
     if(EXISTS "${MLIR_CMAKE_DIR}/AddMLIR.cmake")
         list(APPEND CMAKE_MODULE_PATH ${MLIR_CMAKE_DIR})
@@ -30,7 +29,6 @@ set(MOCKTURTLE_ROOT "/home/msi/Combination/mockturtle-master")
 set(MOCKTURTLE_INCLUDE ${MOCKTURTLE_ROOT}/include)
 set(MOCKTURTLE_LIB ${MOCKTURTLE_ROOT}/lib)
 
-# List of dependency include directories
 set(MOCKTURTLE_DEP_INCLUDES
     ${MOCKTURTLE_LIB}/kitty
     ${MOCKTURTLE_LIB}/parallel_hashmap
@@ -104,7 +102,7 @@ add_library(chronosynth_fpga_model STATIC src/hardware/fpga_model.cpp)
 add_executable(test_fpga_model tests/unit/cpp/test_fpga_model.cpp)
 target_link_libraries(test_fpga_model chronosynth_fpga_model)
 
-# ---------- Task 8: ControlHardware HAL (header‑only) ----------
+# ---------- Task 8: ControlHardware HAL ----------
 add_executable(test_control_hardware tests/unit/cpp/test_control_hardware.cpp)
 
 # ---------- Task 9: Classical region detector ----------
@@ -142,8 +140,8 @@ target_compile_definitions(xag_analyzer PRIVATE FMT_HEADER_ONLY)
 target_link_libraries(xag_analyzer chronosynth_xag_ff chronosynth_xag_opt nlohmann_json::nlohmann_json)
 target_include_directories(xag_analyzer PRIVATE include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
 
-# Python bindings for XAG analysis
-set(pybind11_DIR "/home/msi/Combination/mockturtle-master/lib/tweedledum/external/pybind11/share/cmake/pybind11")
+# Python bindings for XAG analysis (using conda pybind11)
+set(pybind11_DIR "/home/msi/anaconda3/envs/tweedle_build/share/cmake/pybind11")
 find_package(pybind11 CONFIG REQUIRED)
 pybind11_add_module(chronosynth_xag src/xag/pybind_xag.cpp)
 target_compile_definitions(chronosynth_xag PRIVATE FMT_HEADER_ONLY)
@@ -177,22 +175,36 @@ add_executable(test_transformation_acceptance tests/unit/cpp/xag/test_transforma
 target_link_libraries(test_transformation_acceptance chronosynth_xag_opt)
 target_include_directories(test_transformation_acceptance PRIVATE include)
 
-# ---------- Task 16: MLIR dialect generation (optional) ----------
-if(CHRONOSYNTH_USE_MLIR AND COMMAND mlir_tablegen)
-    # Ensure the dialect directory exists
-    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include/chronosynth/Dialect)
-    # Set the TableGen source
-    set(LLVM_TARGET_DEFINITIONS ${CMAKE_CURRENT_SOURCE_DIR}/include/chronosynth/Dialect/ChronoDialect.td)
-    mlir_tablegen(ChronoDialect.h.inc -gen-dialect-decls)
-    mlir_tablegen(ChronoDialect.cpp.inc -gen-dialect-defs)
-    mlir_tablegen(ChronoOps.h.inc -gen-op-decls)
-    mlir_tablegen(ChronoOps.cpp.inc -gen-op-defs)
-    add_public_tablegen_target(ChronoDialectGen)
-    # Add the generated include directory
-    include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
-elseif(CHRONOSYNTH_USE_MLIR)
-    message(STATUS "MLIR TableGen generation skipped: mlir_tablegen not available")
+# ---------- MLIR-related targets (Tasks 16,17,18) ----------
+if(CHRONOSYNTH_USE_MLIR)
+    # 16: TableGen generation (if AddMLIR available)
+    if(COMMAND mlir_tablegen)
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include/chronosynth/Dialect)
+        set(LLVM_TARGET_DEFINITIONS ${CMAKE_CURRENT_SOURCE_DIR}/include/chronosynth/Dialect/ChronoDialect.td)
+        mlir_tablegen(ChronoDialect.h.inc -gen-dialect-decls)
+        mlir_tablegen(ChronoDialect.cpp.inc -gen-dialect-defs)
+        mlir_tablegen(ChronoOps.h.inc -gen-op-decls)
+        mlir_tablegen(ChronoOps.cpp.inc -gen-op-defs)
+        add_public_tablegen_target(ChronoDialectGen)
+        include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
+    endif()
+
+    # 17 & 18: Dialect + TimingPreserver library (single library)
+    add_library(chronosynth_dialect STATIC
+        src/Dialect/ChronoDialect.cpp
+        src/Dialect/ResourceValidation.cpp
+        src/Transforms/TimingPreserver.cpp
+    )
+    target_include_directories(chronosynth_dialect PUBLIC include)
+    target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
 endif()
+
+# ---------- Tests for Tasks 17 and 18 (no MLIR required) ----------
+add_executable(test_resource_validation tests/unit/cpp/test_resource_validation.cpp)
+target_include_directories(test_resource_validation PRIVATE include)
+
+add_executable(test_timing_preserver tests/unit/cpp/test_timing_preserver.cpp)
+target_include_directories(test_timing_preserver PRIVATE include)
 
 # ---------- Register all tests ----------
 enable_testing()
@@ -209,33 +221,16 @@ add_test(NAME test_rtl_optimizer COMMAND test_rtl_optimizer)
 add_test(NAME test_path_compression COMMAND test_path_compression)
 add_test(NAME test_congestion_model COMMAND test_congestion_model)
 add_test(NAME test_transformation_acceptance COMMAND test_transformation_acceptance)
+add_test(NAME test_resource_validation COMMAND test_resource_validation)
+add_test(NAME test_timing_preserver COMMAND test_timing_preserver)
 
-# End‑to‑end test for Tasks 10 & 11
+# End‑to‑end test for Tasks 10 & 11 (Grover)
 add_test(NAME test_grover_chronosynth
          COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/test_grover_chronosynth.sh
          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
-# Task 17: Resource validation (memory‑mapped peripheral driver principle)
-if(CHRONOSYNTH_USE_MLIR)
-    add_library(chronosynth_dialect STATIC
-        src/Dialect/ChronoDialect.cpp
-        src/Dialect/ResourceValidation.cpp
-    )
-    target_include_directories(chronosynth_dialect PUBLIC include)
-    target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
-endif()
-
-# Task 17: Resource validation (memory‑mapped peripheral driver principle)
-if(CHRONOSYNTH_USE_MLIR)
-    add_library(chronosynth_dialect STATIC
-        src/Dialect/ChronoDialect.cpp
-        src/Dialect/ResourceValidation.cpp
-    )
-    target_include_directories(chronosynth_dialect PUBLIC include)
-    target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
-endif()
-
-# Task 17: Resource validation test (no MLIR required)
-add_executable(test_resource_validation tests/unit/cpp/test_resource_validation.cpp)
-target_include_directories(test_resource_validation PRIVATE include)
-add_test(NAME test_resource_validation COMMAND test_resource_validation)
+# Task 14: Control‑Annotated IR unit test
+add_executable(test_control_ir tests/unit/cpp/test_control_ir.cpp)
+target_link_libraries(test_control_ir chronosynth_xag_opt chronosynth_xag_ff nlohmann_json::nlohmann_json)
+target_include_directories(test_control_ir PRIVATE include)
+add_test(NAME test_control_ir COMMAND test_control_ir)
