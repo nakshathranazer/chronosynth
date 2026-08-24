@@ -5,7 +5,7 @@
 using namespace chronosynth::scheduling;
 
 int main() {
-    // Create a schedulable set of operations.
+    // Schedulable case
     std::vector<Operation> ops = {
         {0, 10, "dsp0", 50, std::nullopt, std::nullopt, {}},
         {1, 20, "dsp0", 100, std::nullopt, std::nullopt, {0}},
@@ -17,25 +17,37 @@ int main() {
     Schedule sched = scheduler.schedule(ops);
     assert(sched.feasible);
     std::cout << "Feasible schedule found. Makespan: " << sched.makespan_ns << " ns\n";
-    for (const auto& [id, start] : sched.start_times) {
-        std::cout << "Op " << id << " starts at " << start << " ns\n";
-    }
 
-    // Create an unsat case: add op4 with latency 10 on dsp0, deadline 5 (impossible).
-    ops.push_back({4, 10, "dsp0", 5, std::nullopt, std::nullopt, {}});
+    // Unsat case: add a conflicting operation with tight deadline
+    // Op4 uses the same resource "dsp0" as Op0 and Op1, and has a very tight deadline (20 ns)
+    // which makes scheduling impossible because Op0 already uses dsp0 from 0-10 and Op1 from 10-30.
+    ops.push_back({4, 15, "dsp0", 20, std::nullopt, std::nullopt, {0}});
     sched = scheduler.schedule(ops);
     assert(!sched.feasible);
-    std::cout << "Unsat detected. Diagnostic: " << sched.diagnostic << std::endl;
+    std::cout << "Unsat detected. Diagnostic:\n" << sched.diagnostic << std::endl;
 
-    // Create another unsat case: two ops on same resource with strict deadlines and precedence.
+    // Task 21: Verify that the diagnostic mentions the conflicting constraints.
+    // The diagnostic should contain either "Resource", "dsp0", "conflict", or "Op 4".
+    bool hasConflictInfo = (sched.diagnostic.find("dsp0") != std::string::npos ||
+                            sched.diagnostic.find("conflict") != std::string::npos ||
+                            sched.diagnostic.find("Op 4") != std::string::npos ||
+                            sched.diagnostic.find("Resource") != std::string::npos);
+    assert(hasConflictInfo);
+    std::cout << "Diagnostic contains conflict information: OK\n";
+
+    // Also test a case with a tight deadline (no resource conflict)
     std::vector<Operation> ops2 = {
-        {0, 10, "dsp0", 10, std::nullopt, std::nullopt, {}},
-        {1, 10, "dsp0", 10, std::nullopt, std::nullopt, {}}
+        {0, 10, "dsp0", std::nullopt, std::nullopt, std::nullopt, {}},
+        {1, 20, "dsp1", 15, std::nullopt, std::nullopt, {0}}  // deadline 15, but latency 20
     };
     sched = scheduler.schedule(ops2);
-    // Both have deadline 10, each latency 10, cannot both fit.
     assert(!sched.feasible);
-    std::cout << "Unsat detected for overlapping deadlines.\n";
+    std::cout << "Unsat (deadline). Diagnostic:\n" << sched.diagnostic << std::endl;
+    bool hasDeadlineInfo = (sched.diagnostic.find("deadline") != std::string::npos ||
+                            sched.diagnostic.find("finish") != std::string::npos ||
+                            sched.diagnostic.find("Op 1") != std::string::npos);
+    assert(hasDeadlineInfo);
+    std::cout << "Diagnostic contains deadline information: OK\n";
 
     std::cout << "All scheduler tests passed.\n";
     return 0;

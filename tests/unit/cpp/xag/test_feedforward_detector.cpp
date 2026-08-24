@@ -22,13 +22,21 @@ int main() {
     auto xor_node = xag.get_node(xor_node_sig);
     auto c_node = xag.get_node(c);
     
-    // Truth table extraction (stub, no assertion)
+    // Truth table extraction
     uint64_t tt = compute_node_truth_table(xag, xor_node, 3);
     std::cout << "Truth table extraction returned: " << tt << std::endl;
     
     // Feedforward detection: mark input index 2 (x2) as measurement
     std::vector<uint32_t> meas_inputs = {2};
     auto ff_nodes = find_feedforward_regions(xag, meas_inputs);
+    
+    // Debug output
+    std::cout << "Feedforward nodes count: " << ff_nodes.size() << std::endl;
+    for (auto n : ff_nodes) {
+        std::cout << "  Node: " << n << std::endl;
+    }
+    std::cout << "Expected nodes: c=" << c_node << ", xor=" << xor_node << ", and=" << and_node << std::endl;
+    
     assert(ff_nodes.size() == 2);
     assert(ff_nodes.count(c_node) == 1);
     assert(ff_nodes.count(xor_node) == 1);

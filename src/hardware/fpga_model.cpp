@@ -45,7 +45,7 @@ std::string FPGAModel::toString() const {
 }
 
 FPGAModel getDefaultFPGAModel() {
-    // Parameters from PDF: LUT 63,400; DSP 220; BRAM 630; clock regions 24;
+    // Parameters : LUT 63,400; DSP 220; BRAM 630; clock regions 24;
     // intra 120ps; inter 300ps.
     return FPGAModel(63400, 220, 630, 24, 120, 300);
 }

@@ -1,5 +1,4 @@
 #include <iostream>
-#include <cassert>
 #include <mockturtle/networks/xag.hpp>
 #include <mockturtle/views/depth_view.hpp>
 #include "chronosynth/xag/path_compression.h"
@@ -29,8 +28,12 @@ int main() {
     uint32_t comp_depth = depth_comp.depth();
     std::cout << "Compressed depth: " << comp_depth << std::endl;
 
-    // Assert that depth decreased
-    assert(comp_depth < orig_depth);
+    if (comp_depth >= orig_depth) {
+        std::cerr << "ERROR: Path compression did NOT reduce depth. "
+                  << "Original: " << orig_depth << ", Compressed: " << comp_depth << std::endl;
+        return 1;
+    }
+
     std::cout << "Path compression test passed.\n";
     return 0;
 }

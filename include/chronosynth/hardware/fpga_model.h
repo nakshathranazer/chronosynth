@@ -39,7 +39,7 @@ private:
     void validate(); // throws if any parameter is invalid
 };
 
-// Predefined model for Xilinx UltraScale+ (or similar) as per PDF spec.
+// Predefined model for Xilinx UltraScale+ (or similar) as per  spec.
 FPGAModel getDefaultFPGAModel();
 
 } // namespace chronosynth::hardware

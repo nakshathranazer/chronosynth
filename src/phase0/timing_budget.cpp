@@ -5,11 +5,11 @@ namespace chronosynth::phase0 {
 
 std::unordered_map<std::string, uint64_t> getTimingBudget() {
     return {
-        {"measure_capture", 138},
-        {"syndrome_extraction", 192},
-        {"decoder_execution", 425},
-        {"correction_calculation", 95},
-        {"pulse_generation", 94}
+        {"measure_capture", 138},       // Looking at the qubits and recording results
+        {"syndrome_extraction", 192},   // Running the quantum circuit that checks for errors
+        {"decoder_execution", 425},     // Classical computer figuring out where the errors are
+        {"correction_calculation", 95}, // Deciding what pulses to apply to fix errors
+        {"pulse_generation", 94}        // Sending the correction pulses
     };
 }
 

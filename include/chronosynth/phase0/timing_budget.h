@@ -7,7 +7,7 @@
 
 namespace chronosynth::phase0 {
 
-// Timing budget entries (from PDF Task 3)
+// Timing budget entries (from Task 3)
 struct TimingEntry {
     std::string name;
     uint64_t duration_ns;
