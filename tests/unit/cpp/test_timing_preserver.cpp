@@ -1,50 +1,32 @@
 #include <iostream>
 #include <cassert>
-#include <string>
-#include <cstdint>
+#include <mlir/IR/Builders.h>
+#include <mlir/IR/MLIRContext.h>
+#include <mlir/Pass/PassManager.h>
+#include <chronosynth/Transforms/TimingPreserver.h>
+#include <chronosynth/Dialect/ChronoDialect.h>
 
-// Simulated TimingInfo structure (same as in header)
-struct TimingInfo {
-    uint64_t latency_ns;
-    uint64_t deadline_ns;
-    std::string resource;
-};
-
-// Simulated operation with attributes
-struct SimulatedOp {
-    std::string name;
-    uint64_t latency;
-    uint64_t deadline;
-    std::string resource;
-
-    bool hasLatency() const { return latency > 0; }
-    bool hasDeadline() const { return deadline > 0; }
-};
-
-// Simulated "TimingPreserver" logic: extracts timing info from an op
-TimingInfo extractTimingInfo(const SimulatedOp& op) {
-    TimingInfo info;
-    info.latency_ns = op.latency;
-    info.deadline_ns = op.deadline;
-    info.resource = op.resource;
-    return info;
-}
+using namespace mlir;
+using namespace chronosynth;
 
 int main() {
-    // Create a simulated ChronoIR operation with latency and resource
-    SimulatedOp op1{"chrono.cx_sweep", 200, 850, "dsp_slice_0"};
-    TimingInfo info1 = extractTimingInfo(op1);
-    assert(info1.latency_ns == 200);
-    assert(info1.deadline_ns == 850);
-    assert(info1.resource == "dsp_slice_0");
+    MLIRContext context;
+    context.loadDialect<ChronoDialect>();
+    ModuleOp module = ModuleOp::create(UnknownLoc::get(&context));
+    OpBuilder builder(&context);
+    builder.setInsertionPointToStart(module.getBody());
 
-    // Operation without deadline
-    SimulatedOp op2{"chrono.xag_xor", 5, 0, "lut_array[0]"};
-    TimingInfo info2 = extractTimingInfo(op2);
-    assert(info2.latency_ns == 5);
-    assert(info2.deadline_ns == 0);
-    assert(info2.resource == "lut_array[0]");
+    auto op = builder.create<Chrono::PrepareXOp>(UnknownLoc::get(&context), TypeRange{}, ValueRange{});
+    op->setAttr("latency", builder.getI64IntegerAttr(100));
+    op->setAttr("resource", builder.getStringAttr("dsp0"));
+    op->setAttr("deadline", builder.getI64IntegerAttr(500));
 
-    std::cout << "All TimingPreserver tests passed.\n";
+    PassManager pm(&context);
+    pm.addPass(std::make_unique<TimingPreserverPass>());
+    if (failed(pm.run(module))) {
+        std::cerr << "TimingPreserverPass failed\n";
+        return 1;
+    }
+    std::cout << "TimingPreserver test passed (real pass).\n";
     return 0;
 }
