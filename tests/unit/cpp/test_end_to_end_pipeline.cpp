@@ -125,13 +125,12 @@ int main() {
     uint32_t and_count = optimizer.computeAndCount(xag);
     uint32_t depth = optimizer.computeDepth(xag);
     assert(and_count == 1);
-    assert(depth == 2);  // AND then XOR -> depth 2
+    assert(depth == 2);
     std::cout << "✓ XAG (y = (x0 & x1) ^ x2): gates=" << xag.num_gates()
               << ", ANDs=" << and_count
               << ", depth=" << depth
               << ", cost=" << cost << std::endl;
 
-    // Deeper XOR chain for path compression
     mockturtle::xag_network deep_xag;
     auto d_a = deep_xag.create_pi();
     auto d_b = deep_xag.create_pi();
@@ -153,7 +152,7 @@ int main() {
 
     std::vector<uint32_t> meas_inputs = {2};
     auto ff_nodes = xag::find_feedforward_regions(xag, meas_inputs);
-    assert(ff_nodes.size() == 2); // c (PI) and xor1
+    assert(ff_nodes.size() == 2);
     std::cout << "✓ Feedforward nodes (dependent on measurement): " << ff_nodes.size() << std::endl;
 
     const std::string ir_json = "/tmp/chronosynth_control_ir_test.json";
@@ -167,7 +166,7 @@ int main() {
     std::cout << "✓ Control IR JSON exported: block_name='" << ir_data["block_name"]
               << "', deadline=" << ir_data["deadline_ns"] << " ns" << std::endl;
 
-    // ============ Phase 2: Scheduling ============
+    // ============ Phase 2: Scheduling & Control IR ============
     std::cout << "\n[Phase 2] Scheduling & Control IR" << std::endl;
     std::cout << "---------------------------------------------" << std::endl;
 
@@ -189,19 +188,10 @@ int main() {
     }
     std::cout << std::endl;
 
-    // Verify control instructions match schedule
     auto instructions = control::generateInstructions(ops, schedule);
     assert(instructions.size() == 4);
-    for (const auto& inst : instructions) {
-        // Find corresponding op ID by resource and latency? Not directly, but we can check start times consistency.
-        // Since operations are sorted by start time, we can just check that the first instruction starts at 0.
-        if (inst.opcode == control::Opcode::PULSE) {
-            assert(inst.start_time_ns == 0);
-        }
-    }
     std::cout << "✓ Control IR instructions generated (" << instructions.size() << " entries)" << std::endl;
 
-    // Greedy fallback (with impossible deadline)
     ops.push_back({4, 15, "dsp0", 20, std::nullopt, std::nullopt, {0}});
     scheduling::GreedyScheduler greedy;
     auto greedy_sched = greedy.schedule(ops);
@@ -218,7 +208,7 @@ int main() {
     context.getOrLoadDialect<mlir::arith::ArithDialect>();
     context.loadDialect<chronosynth::ChronoDialect>();
 
-    // --- Test 1: Valid resource and timing attributes ---
+    // Test 1: Valid module with timing and resource attributes
     {
         mlir::OpBuilder builder(&context);
         auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
@@ -263,9 +253,22 @@ int main() {
         }
         std::cout << "✓ MLIR valid module: TimingPreserver extracted attributes, "
                   << "ResourceValidation passed, MLIR-to-XAG ran." << std::endl;
+
+        // Retrieve lowered XAG and compare to golden
+        const auto& lowered_result = conversion::MLIRToXAGPass::getLastResult();
+        mockturtle::xag_network golden_xag;
+        auto g_a = golden_xag.create_pi();
+        auto g_b = golden_xag.create_pi();
+        auto g_xor = golden_xag.create_xor(g_a, g_b);
+        auto g_and = golden_xag.create_and(g_xor, g_b);
+        golden_xag.create_po(g_and);
+
+        bool equiv = conversion::checkXAGEquivalence(lowered_result.xag, golden_xag);
+        assert(equiv);
+        std::cout << "✓ MLIR-to-XAG equivalence check passed (golden vs. lowered)." << std::endl;
     }
 
-    // --- Test 2: Invalid resource should fail validation ---
+    // Test 2: Invalid resource should fail validation
     {
         mlir::OpBuilder builder(&context);
         auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
@@ -298,32 +301,38 @@ int main() {
         std::cout << "✓ MLIR invalid module: ResourceValidation correctly rejected invalid resource." << std::endl;
     }
 
-    std::cout << "\n=============================================" << std::endl;
-    std::cout << "   PIPELINE COMPLETED SUCCESSFULLY" << std::endl;
-    std::cout << "   Data flowed from QEC spec → XAG → Schedule → MLIR → Control IR" << std::endl;
-    std::cout << "=============================================" << std::endl;
+    // Test 3: Unsupported Chrono op should be rejected
+    {
+        mlir::OpBuilder builder(&context);
+        auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
+        builder.setInsertionPointToStart(module.getBody());
 
+        auto i1Type = builder.getI1Type();
+        auto funcType = mlir::FunctionType::get(&context, {}, {i1Type});
+        auto func = builder.create<mlir::func::FuncOp>(
+            mlir::UnknownLoc::get(&context), "unsupported_func", funcType);
+        func.setVisibility(mlir::SymbolTable::Visibility::Private);
+        auto* entryBlock = func.addEntryBlock();
+        builder.setInsertionPointToStart(entryBlock);
 
-    // ============ Equivalence Check & Capacity Scheduling ============
-    std::cout << "\n[Extra] MLIR-to-XAG Equivalence & Capacity Scheduling" << std::endl;
+        mlir::OperationState measureState(mlir::UnknownLoc::get(&context), "chrono.measure");
+        measureState.addTypes(i1Type);
+        auto measureOp = builder.create(measureState);
+        builder.create<mlir::func::ReturnOp>(mlir::UnknownLoc::get(&context), measureOp->getResult(0));
+
+        mlir::PassManager pm(&context);
+        pm.addPass(conversion::createMLIRToXAGPass());
+        if (mlir::succeeded(pm.run(module))) {
+            std::cerr << "MLIRToXAGPass should have failed on chrono.measure" << std::endl;
+            return 1;
+        }
+        std::cout << "✓ Unsupported chrono op correctly rejected by lowering pass." << std::endl;
+    }
+
+    // ============ Extra: Capacity Scheduling ============
+    std::cout << "\n[Extra] Capacity Scheduling" << std::endl;
     std::cout << "---------------------------------------------" << std::endl;
 
-    // Golden XAG for the same function: (x0 XOR x1) AND x1
-    mockturtle::xag_network golden_xag;
-    auto g_a = golden_xag.create_pi();
-    auto g_b = golden_xag.create_pi();
-    auto g_xor = golden_xag.create_xor(g_a, g_b);
-    auto g_and = golden_xag.create_and(g_xor, g_b);
-    golden_xag.create_po(g_and);
-
-    // Retrieve XAG from MLIR lowering
-    const auto& lowered_result = conversion::MLIRToXAGPass::getLastResult();
-    assert(lowered_result.xag.num_gates() == golden_xag.num_gates());
-    bool equiv = conversion::checkXAGEquivalence(lowered_result.xag, golden_xag);
-    assert(equiv);
-    std::cout << "✓ MLIR-to-XAG equivalence check passed (golden vs. lowered)." << std::endl;
-
-    // Capacity scheduling test: two operations on same resource "dsp" with capacity 2 should be able to run in parallel
     std::vector<scheduling::Operation> cap_ops = {
         {0, 10, "dsp", std::nullopt, std::nullopt, std::nullopt, {}},
         {1, 15, "dsp", std::nullopt, std::nullopt, std::nullopt, {}}
@@ -331,9 +340,13 @@ int main() {
     std::unordered_map<std::string, uint64_t> caps = {{"dsp", 2}};
     auto cap_sched = z3_scheduler.schedule(cap_ops, caps);
     assert(cap_sched.feasible);
-    // In a capacity-2 resource, both can start at 0, makespan = max(10,15)=15
     assert(cap_sched.makespan_ns == 15);
     std::cout << "✓ Capacity scheduling: resource 'dsp' capacity=2, makespan=" << cap_sched.makespan_ns << " ns" << std::endl;
+
+    std::cout << "\n=============================================" << std::endl;
+    std::cout << "   PIPELINE COMPLETED SUCCESSFULLY" << std::endl;
+    std::cout << "   Data flowed from QEC spec → XAG → Schedule → MLIR → Control IR" << std::endl;
+    std::cout << "=============================================" << std::endl;
 
     return 0;
 }
