@@ -27,7 +27,7 @@ ContinuousRoundSchedule getContinuousRoundSchedule() {
     // Overlap hides decoder latency, so effective round latency ≈ 600 ns (meets 1 µs deadline).
 
     sched.total_latency_ns = 600;   // because decoder takes 600 ns and overlaps with next ancilla prep
-    
+    sched.next_ancilla_prep_start_ns = 500;
     return sched;
 }
 

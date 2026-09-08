@@ -14,7 +14,7 @@ int main() {
         std::string(PROJECT_SOURCE_DIR) + "/include/chronosynth/Dialect/ChronoDialect.td";
 
     // Hardcode the include path (adjust if different)
-    std::string include_path = "/usr/local/include";
+    std::string include_path = "/home/msi/llvm-20/include";
 
     std::string cmd = "mlir-tblgen --gen-dialect-decls -I " + include_path + " " + td_file + " > /dev/null 2>&1";
     std::cout << "Running: " << cmd << std::endl;  // debug

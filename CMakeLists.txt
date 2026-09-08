@@ -4,28 +4,44 @@ project(chronosynth_minimal LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Find required packages
-find_package(nlohmann_json REQUIRED)
+# -------------------------------------------------------------------
+# Ensure Z3 is found from the pre-built location (no source build)
+# -------------------------------------------------------------------
+set(Z3_DIR "/home/msi/Combination/mockturtle-master/chronosynth_minimal/_deps/z3-build"
+    CACHE PATH "Path to Z3 build tree containing Z3Config.cmake" FORCE)
 find_package(Z3 REQUIRED)
+
+# Define missing variables used later
+set(MOCKTURTLE_ROOT "/home/msi/Combination/mockturtle-master")
+set(MOCKTURTLE_INCLUDE_DIR ${MOCKTURTLE_ROOT}/include)
+set(KITTY_INCLUDE_DIR ${MOCKTURTLE_ROOT}/lib/kitty)
 
 # Optional: MLIR for dialect generation (Task 16)
 option(CHRONOSYNTH_USE_MLIR "Enable MLIR dialect generation" OFF)
 if(CHRONOSYNTH_USE_MLIR)
-    find_package(LLVM 23.0 REQUIRED CONFIG)
+    find_package(LLVM REQUIRED CONFIG)
     find_package(MLIR REQUIRED CONFIG)
-    message(STATUS "MLIR enabled: ${MLIR_INCLUDE_DIRS}")
-    set(MLIR_CMAKE_DIR "${MLIR_DIR}/../cmake/mlir")
-    if(EXISTS "${MLIR_CMAKE_DIR}/AddMLIR.cmake")
-        list(APPEND CMAKE_MODULE_PATH ${MLIR_CMAKE_DIR})
-        include(AddMLIR)
-    else()
-        message(WARNING "MLIR CMake modules (AddMLIR) not found; skipping TableGen generation")
-        set(CHRONOSYNTH_MLIR_GEN OFF)
-    endif()
+
+    # Map LLVM components to library names
+    llvm_map_components_to_libnames(LLVM_LIBS support core irreader)
+
+    # Define MLIR libraries needed by chronosynth
+    set(MLIR_LIBS
+        MLIRIR
+        MLIRPass
+        MLIRFuncDialect
+        MLIRSupport
+        MLIRDialect
+        MLIRAnalysis
+        MLIRTransforms
+        MLIRParser
+    )
+
+    # Add include directories for MLIR and LLVM
+    include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
 endif()
 
 # Paths to mockturtle and its dependencies
-set(MOCKTURTLE_ROOT "/home/msi/Combination/mockturtle-master")
 set(MOCKTURTLE_INCLUDE ${MOCKTURTLE_ROOT}/include)
 set(MOCKTURTLE_LIB ${MOCKTURTLE_ROOT}/lib)
 
@@ -53,15 +69,18 @@ include_directories(
     ${MOCKTURTLE_DEP_INCLUDES}
 )
 
-if(CHRONOSYNTH_USE_MLIR)
-    include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
-endif()
-
 # Link directories
 link_directories(${MOCKTURTLE_ROOT}/build)
 if(CHRONOSYNTH_USE_MLIR)
     link_directories(${LLVM_LIBRARY_DIRS} ${MLIR_LIBRARY_DIRS})
 endif()
+
+# -------------------------------------------------------------------
+# Provide nlohmann_json target (bundled header-only library)
+# -------------------------------------------------------------------
+add_library(nlohmann_json INTERFACE)
+target_include_directories(nlohmann_json INTERFACE ${MOCKTURTLE_LIB}/json)
+add_library(nlohmann_json::nlohmann_json ALIAS nlohmann_json)
 
 # ---------- Task 2: QEC schedule parser ----------
 add_executable(test_qec_schedule_parser
@@ -195,16 +214,28 @@ if(CHRONOSYNTH_USE_MLIR)
         src/Dialect/ResourceValidation.cpp
         src/Transforms/TimingPreserver.cpp
     )
-    target_include_directories(chronosynth_dialect PUBLIC include)
-    target_link_libraries(chronosynth_dialect ${MLIR_LIBRARIES})
+    target_include_directories(chronosynth_dialect PUBLIC include ${MLIR_INCLUDE_DIRS})
+    target_link_libraries(chronosynth_dialect PUBLIC ${MLIR_LIBS} ${LLVM_LIBS})
+
+    # Tests for Tasks 17 and 18 (require MLIR)
+    add_executable(test_resource_validation tests/unit/cpp/test_resource_validation.cpp)
+    target_include_directories(test_resource_validation PRIVATE include)
+    target_link_libraries(test_resource_validation PRIVATE chronosynth_dialect)
+
+    add_executable(test_timing_preserver tests/unit/cpp/test_timing_preserver.cpp)
+    target_include_directories(test_timing_preserver PRIVATE include)
+    target_link_libraries(test_timing_preserver PRIVATE chronosynth_dialect)
+
+    # CRITICAL: MLIR is built without RTTI, so we must compile our MLIR-related code without RTTI
+    set(MLIR_COMPILE_FLAGS "-fno-rtti")
+    target_compile_options(chronosynth_dialect PRIVATE ${MLIR_COMPILE_FLAGS})
+    target_compile_options(test_resource_validation PRIVATE ${MLIR_COMPILE_FLAGS})
+    target_compile_options(test_timing_preserver PRIVATE ${MLIR_COMPILE_FLAGS})
+
+    # Register MLIR tests
+    add_test(NAME test_resource_validation COMMAND test_resource_validation)
+    add_test(NAME test_timing_preserver COMMAND test_timing_preserver)
 endif()
-
-# ---------- Tests for Tasks 17 and 18 (no MLIR required) ----------
-add_executable(test_resource_validation tests/unit/cpp/test_resource_validation.cpp)
-target_include_directories(test_resource_validation PRIVATE include)
-
-add_executable(test_timing_preserver tests/unit/cpp/test_timing_preserver.cpp)
-target_include_directories(test_timing_preserver PRIVATE include)
 
 # ---------- Register all tests ----------
 enable_testing()
@@ -221,8 +252,6 @@ add_test(NAME test_rtl_optimizer COMMAND test_rtl_optimizer)
 add_test(NAME test_path_compression COMMAND test_path_compression)
 add_test(NAME test_congestion_model COMMAND test_congestion_model)
 add_test(NAME test_transformation_acceptance COMMAND test_transformation_acceptance)
-add_test(NAME test_resource_validation COMMAND test_resource_validation)
-add_test(NAME test_timing_preserver COMMAND test_timing_preserver)
 
 # End‑to‑end test for Tasks 10 & 11 (Grover)
 add_test(NAME test_grover_chronosynth

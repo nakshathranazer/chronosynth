@@ -1,28 +1,35 @@
+#include <chronosynth/Dialect/ChronoDialect.h>
 #include <iostream>
 #include <cassert>
 #include <mlir/IR/Builders.h>
 #include <mlir/IR/MLIRContext.h>
+#include <mlir/IR/BuiltinOps.h>      // for ModuleOp
+#include <mlir/IR/Location.h>        // for UnknownLoc
 #include <mlir/Pass/PassManager.h>
+#include <mlir/Dialect/Func/IR/FuncOps.h>
+#include <chronosynth/Dialect/ResourceValidation.h>
 #include <chronosynth/Transforms/TimingPreserver.h>
-#include <chronosynth/Dialect/ChronoDialect.h>
 
 using namespace mlir;
-using namespace chronosynth;
 
 int main() {
     MLIRContext context;
-    context.loadDialect<ChronoDialect>();
+    context.getOrLoadDialect<mlir::func::FuncDialect>();
+    context.loadDialect<chronosynth::ChronoDialect>();
+
     ModuleOp module = ModuleOp::create(UnknownLoc::get(&context));
     OpBuilder builder(&context);
     builder.setInsertionPointToStart(module.getBody());
 
-    auto op = builder.create<Chrono::PrepareXOp>(UnknownLoc::get(&context), TypeRange{}, ValueRange{});
+    auto op = builder.create<mlir::func::FuncOp>(UnknownLoc::get(&context), "test",
+                                                 FunctionType::get(&context, TypeRange{}, TypeRange{}));
+    op.setVisibility(mlir::SymbolTable::Visibility::Private);
     op->setAttr("latency", builder.getI64IntegerAttr(100));
     op->setAttr("resource", builder.getStringAttr("dsp0"));
     op->setAttr("deadline", builder.getI64IntegerAttr(500));
 
     PassManager pm(&context);
-    pm.addPass(std::make_unique<TimingPreserverPass>());
+    pm.addPass(chrono::createTimingPreserverPass());
     if (failed(pm.run(module))) {
         std::cerr << "TimingPreserverPass failed\n";
         return 1;
