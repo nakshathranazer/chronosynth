@@ -26,8 +26,12 @@ public:
     XAGLoweringResult& getResult() { return result_; }
     const XAGLoweringResult& getResult() const { return result_; }
 
+    // Static accessor for the most recent result (used after PassManager runs)
+    static const XAGLoweringResult& getLastResult() { return lastResult_; }
+
 private:
     XAGLoweringResult result_;
+    static XAGLoweringResult lastResult_;
 };
 
 std::unique_ptr<mlir::Pass> createMLIRToXAGPass();

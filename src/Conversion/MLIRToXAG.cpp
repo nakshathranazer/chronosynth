@@ -2,6 +2,7 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/IR/Value.h"
+#include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "chronosynth/Transforms/TimingPreserver.h"
 #include "chronosynth/Dialect/ChronoDialect.h"
 #include <nlohmann/json.hpp>
@@ -12,12 +13,18 @@ using namespace mlir;
 
 namespace chronosynth::conversion {
 
+XAGLoweringResult MLIRToXAGPass::lastResult_;
+
 void MLIRToXAGPass::runOnOperation() {
     ModuleOp module = getOperation();
     auto &xag = result_.xag;
     auto &value_to_signal = result_.value_to_signal;
     auto &timing_map = result_.timing_map;
 
+    // Reset result
+    result_ = XAGLoweringResult();
+
+    // Load timing metadata if present
     if (auto attr = module->getAttrOfType<StringAttr>("chrono.timing_info")) {
         auto j = nlohmann::json::parse(attr.getValue().str());
         for (auto& [opName, info] : j.items()) {
@@ -29,6 +36,7 @@ void MLIRToXAGPass::runOnOperation() {
         }
     }
 
+    // Walk and build XAG
     module->walk([&](Operation* op) {
         auto opName = op->getName().getStringRef();
         bool isXor = (opName == "chrono.xag_xor" || opName == "arith.xori");
@@ -71,18 +79,31 @@ void MLIRToXAGPass::runOnOperation() {
         }
     });
 
+    // Collect primary outputs from function returns
     SmallVector<mlir::Value> outputs;
-    module->walk([&](Operation* op) {
-        for (auto res : op->getResults()) {
-            if (res.use_empty()) outputs.push_back(res);
+    module->walk([&](mlir::func::ReturnOp retOp) {
+        for (auto operand : retOp.getOperands()) {
+            outputs.push_back(operand);
         }
     });
+
+    // Also add any other values that have no uses (for completeness)
+    module->walk([&](Operation* op) {
+        for (auto res : op->getResults()) {
+            if (res.use_empty() && std::find(outputs.begin(), outputs.end(), res) == outputs.end())
+                outputs.push_back(res);
+        }
+    });
+
     for (auto val : outputs) {
         auto it = value_to_signal.find(val);
         if (it != value_to_signal.end()) {
             xag.create_po(it->second);
         }
     }
+
+    // Store result in static variable for later retrieval
+    lastResult_ = result_;
 }
 
 std::unique_ptr<mlir::Pass> createMLIRToXAGPass() {

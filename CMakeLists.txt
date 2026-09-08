@@ -267,3 +267,30 @@ target_link_libraries(test_mlir_to_xag PRIVATE MLIRArithDialect)
     target_include_directories(test_mlir_to_xag PRIVATE include)
     add_test(NAME test_mlir_to_xag COMMAND test_mlir_to_xag)
 endif()
+
+# End-to-end pipeline integration test
+add_executable(test_end_to_end_pipeline
+    tests/unit/cpp/test_end_to_end_pipeline.cpp
+    src/phase0/qec_validator.cpp
+    src/phase0/timing_budget.cpp
+    src/phase0/continuous_measurement.cpp
+    src/phase0/chronolr_stabilizer.cpp
+)
+target_include_directories(test_end_to_end_pipeline PRIVATE include)
+target_link_libraries(test_end_to_end_pipeline
+    chronosynth_fpga_model
+    chronosynth_analysis
+    chronosynth_xag_ff
+    chronosynth_xag_opt
+    chronosynth_scheduler
+    chronosynth_greedy
+    chronosynth_control
+    chronosynth_dialect
+    chronosynth_conversion
+    MLIRArithDialect
+    nlohmann_json::nlohmann_json
+    ${Z3_LIBRARIES}
+)
+target_compile_options(test_end_to_end_pipeline PRIVATE -fno-rtti)
+target_compile_definitions(test_end_to_end_pipeline PRIVATE PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME test_end_to_end_pipeline COMMAND test_end_to_end_pipeline)

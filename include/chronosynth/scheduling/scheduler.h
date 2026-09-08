@@ -33,7 +33,10 @@ struct Schedule {
 class Scheduler {
 public:
     // Build and solve the CSP.
-    Schedule schedule(const std::vector<Operation>& operations);
+    // resource_capacities: optional map from resource type -> number of identical units.
+    // If not provided or capacity==1, mutual exclusion is enforced (as before).
+    Schedule schedule(const std::vector<Operation>& operations,
+                      const std::unordered_map<std::string, uint64_t>& resource_capacities = {});
 };
 
 } // namespace chronosynth::scheduling
