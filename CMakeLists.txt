@@ -294,3 +294,26 @@ target_link_libraries(test_end_to_end_pipeline
 target_compile_options(test_end_to_end_pipeline PRIVATE -fno-rtti)
 target_compile_definitions(test_end_to_end_pipeline PRIVATE PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME test_end_to_end_pipeline COMMAND test_end_to_end_pipeline)
+
+# Test that unsupported chrono ops are rejected
+add_executable(test_chrono_unsupported_lowering tests/unit/cpp/test_chrono_unsupported_lowering.cpp)
+target_compile_options(test_chrono_unsupported_lowering PRIVATE -fno-rtti)
+target_link_libraries(test_chrono_unsupported_lowering PRIVATE chronosynth_conversion)
+target_include_directories(test_chrono_unsupported_lowering PRIVATE include)
+add_test(NAME test_chrono_unsupported_lowering COMMAND test_chrono_unsupported_lowering)
+
+
+
+
+# Test dialect registration
+add_executable(test_dialect_registration tests/unit/cpp/test_dialect_registration.cpp)
+target_link_libraries(test_dialect_registration PRIVATE chronosynth_dialect MLIRIR)
+target_include_directories(test_dialect_registration PRIVATE include)
+target_compile_options(test_dialect_registration PRIVATE -fno-rtti)
+add_test(NAME test_dialect_registration COMMAND test_dialect_registration)
+
+
+
+add_executable(test_chrono_op_verification tests/unit/cpp/test_chrono_op_verification.cpp)
+    target_link_libraries(test_chrono_op_verification PRIVATE chronosynth_dialect MLIRIR MLIRArithDialect)
+add_test(NAME test_chrono_op_verification COMMAND test_chrono_op_verification)
