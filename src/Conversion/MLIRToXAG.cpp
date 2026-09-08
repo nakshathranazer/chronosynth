@@ -17,12 +17,19 @@ XAGLoweringResult MLIRToXAGPass::lastResult_;
 
 void MLIRToXAGPass::runOnOperation() {
     ModuleOp module = getOperation();
+
+    // Reset the result *before* binding references into it. Binding first
+    // and reassigning `result_` afterwards relied on XAGLoweringResult's
+    // assignment operator never doing anything that would invalidate the
+    // referenced members (e.g. swapping in fresh containers instead of
+    // clearing in place). That's true today but is an implicit contract
+    // that's easy to break silently by changing XAGLoweringResult's
+    // members or adding a custom operator=. Resetting first removes the
+    // dependency on that contract altogether.
+    result_ = XAGLoweringResult();
     auto &xag = result_.xag;
     auto &value_to_signal = result_.value_to_signal;
     auto &timing_map = result_.timing_map;
-
-    // Reset result
-    result_ = XAGLoweringResult();
 
     // Load timing metadata if present
     if (auto attr = module->getAttrOfType<StringAttr>("chrono.timing_info")) {
@@ -36,11 +43,11 @@ void MLIRToXAGPass::runOnOperation() {
         }
     }
 
-    // Walk and build XAG
     module->walk([&](Operation* op) {
         auto opName = op->getName().getStringRef();
         bool isXor = (opName == "chrono.xag_xor" || opName == "arith.xori");
         bool isAnd = (opName == "chrono.xag_and" || opName == "arith.andi");
+        bool isParallel = (opName == "chrono.parallel");
 
         if (isXor || isAnd) {
             SmallVector<mockturtle::xag_network::signal> fanins;
@@ -76,7 +83,24 @@ void MLIRToXAGPass::runOnOperation() {
             for (auto res : op->getResults()) {
                 value_to_signal[res] = result;
             }
+        } else if (isParallel) {
+            // Extract deadline attribute if present
+            if (auto deadlineAttr = op->getAttrOfType<mlir::IntegerAttr>("deadline")) {
+                chrono::TimingInfo ti;
+                ti.latency_ns = 0;   // region body ops will define actual latencies
+                ti.deadline_ns = deadlineAttr.getInt();
+                ti.resource = "parallel_region";
+                timing_map[opName.str()] = ti;
+            }
+            // The body operations are visited automatically by module->walk
+            // No XAG node is created for parallel itself (it's a grouping op)
+        } else if (opName.starts_with("chrono.")) {
+            // All other chrono ops are currently unsupported in XAG lowering
+            op->emitError("Unsupported Chrono op in XAG lowering: " + opName);
+            signalPassFailure();
+            return;
         }
+        // Non-chrono, non-arith ops (e.g., func.return) are ignored
     });
 
     // Collect primary outputs from function returns
@@ -87,7 +111,7 @@ void MLIRToXAGPass::runOnOperation() {
         }
     });
 
-    // Also add any other values that have no uses (for completeness)
+    // Also add any other values that have no uses
     module->walk([&](Operation* op) {
         for (auto res : op->getResults()) {
             if (res.use_empty() && std::find(outputs.begin(), outputs.end(), res) == outputs.end())
@@ -102,7 +126,6 @@ void MLIRToXAGPass::runOnOperation() {
         }
     }
 
-    // Store result in static variable for later retrieval
     lastResult_ = result_;
 }
 
