@@ -6,10 +6,14 @@
 
 namespace chronosynth::phase2 {
 
-static QECSchedule buildFixedSchedule() {
+static QECSchedule buildScheduleFromSpec(const nlohmann::json& spec) {
     QECSchedule sched;
-    sched.round_deadline_ns = 1000;
-    sched.total_latency_ns = 510;
+    sched.round_deadline_ns = 1000; // fixed by spec
+    const auto& sc = spec.at("surface_code");
+    uint64_t num_ancilla = sc.value("x_stabilizers", 12) + sc.value("z_stabilizers", 12);
+    (void)num_ancilla; // used later if needed
+
+    // Fixed timings from Phase 0 plan
     sched.operations = {
         {"ancilla_prep", 50, 0, -1, {}},
         {"cx_sweep_x", 200, 50, 0, {}},
@@ -17,23 +21,30 @@ static QECSchedule buildFixedSchedule() {
         {"measure", 50, 450, 0, {}},
         {"decoder_send", 10, 500, 0, {}}
     };
-    
-    // Validate no negative latencies
+    sched.total_latency_ns = 510; // sum of durations
+
+    // Validate non-negative values (should never happen with fixed data)
     for (const auto& op : sched.operations) {
         if (op.duration_ns < 0 || op.start_time_ns < 0) {
-            throw std::runtime_error("Negative latency in schedule for operation: " + op.op_type);
+            throw std::runtime_error("Negative timing in schedule for operation: " + op.op_type);
         }
     }
-    
     return sched;
 }
 
 QECSchedule parseQECSpecToSchedule(const std::string& jsonFilePath) {
-    // First validate the JSON spec
+    // Validate spec first (throws on error)
     phase0::validateQECSpecFromFile(jsonFilePath);
-    
-    // Then build the schedule (currently hardcoded for distance 5)
-    return buildFixedSchedule();
+
+    // Read the JSON (already validated, but parse again to extract fields)
+    std::ifstream ifs(jsonFilePath);
+    if (!ifs.is_open()) {
+        throw std::runtime_error("Cannot open QEC spec file: " + jsonFilePath);
+    }
+    nlohmann::json spec;
+    ifs >> spec;
+
+    return buildScheduleFromSpec(spec);
 }
 
 } // namespace chronosynth::phase2

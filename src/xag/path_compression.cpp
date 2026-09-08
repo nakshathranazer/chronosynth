@@ -1,85 +1,96 @@
 #include "chronosynth/xag/path_compression.h"
-#include <mockturtle/networks/xag.hpp>
-#include <mockturtle/views/depth_view.hpp>
+#include <mockturtle/views/topo_view.hpp>
+#include <mockturtle/algorithms/cleanup.hpp>
 #include <unordered_map>
 #include <vector>
-#include <algorithm>
-
-using namespace mockturtle;
+#include <queue>
 
 namespace chronosynth::xag {
 
-// Collect all XOR operands as signals, preserving complements and duplicates.
-static void collect_xor_operands(const xag_network& xag, signal<xag_network> s,
-                                 std::vector<signal<xag_network>>& operands) {
-    auto node = xag.get_node(s);
-    if (xag.is_constant(node) || xag.is_pi(node)) {
-        operands.push_back(s);
+static void collect_xor_signals(const mockturtle::xag_network& xag,
+                                mockturtle::xag_network::signal sig,
+                                std::vector<mockturtle::xag_network::signal>& signals) {
+    auto node = xag.get_node(sig);
+    if (!xag.is_xor(node)) {
+        signals.push_back(sig);
         return;
     }
-    if (xag.is_xor(node)) {
-        auto c0 = xag.get_child(node, 0);
-        auto c1 = xag.get_child(node, 1);
-        collect_xor_operands(xag, c0, operands);
-        collect_xor_operands(xag, c1, operands);
-    } else {
-        operands.push_back(s);
-    }
+    xag.foreach_fanin(node, [&](auto const& f) {
+        collect_xor_signals(xag, f, signals);
+    });
 }
 
-// Rebuild a balanced XOR tree, copying only needed nodes.
-static xag_network rebuild_xor_tree(const xag_network& orig,
-                                    std::vector<signal<xag_network>> operands) {
-    xag_network net;
-    std::unordered_map<uint32_t, signal<xag_network>> signal_map;
-    std::function<signal<xag_network>(signal<xag_network>)> copy_signal =
-        [&](signal<xag_network> s) -> signal<xag_network> {
-            auto n = orig.get_node(s);
-            if (signal_map.find(n) != signal_map.end())
-                return signal_map[n];
-            if (orig.is_constant(n)) {
-                signal_map[n] = net.get_constant(orig.constant_value(n));
-            } else if (orig.is_pi(n)) {
-                signal_map[n] = net.create_pi();
-            } else {
-                auto c0 = orig.get_child(n, 0);
-                auto c1 = orig.get_child(n, 1);
-                auto nc0 = copy_signal(c0);
-                auto nc1 = copy_signal(c1);
-                if (orig.is_and(n))
-                    signal_map[n] = net.create_and(nc0, nc1);
-                else if (orig.is_xor(n))
-                    signal_map[n] = net.create_xor(nc0, nc1);
-            }
-            if (orig.is_complemented(s))
-                signal_map[n] = !signal_map[n];
-            return signal_map[n];
-        };
+static mockturtle::xag_network::signal build_balanced_xor_tree(
+    mockturtle::xag_network& new_xag,
+    const std::vector<mockturtle::xag_network::signal>& signals) {
+    if (signals.empty()) return new_xag.get_constant(false);
+    if (signals.size() == 1) return signals[0];
 
-    std::vector<signal<xag_network>> new_operands;
-    for (auto s : operands) new_operands.push_back(copy_signal(s));
+    std::queue<mockturtle::xag_network::signal> q;
+    for (auto sig : signals) q.push(sig);
 
-    while (new_operands.size() > 1) {
-        std::vector<signal<xag_network>> next;
-        for (size_t i = 0; i < new_operands.size(); i += 2) {
-            if (i+1 < new_operands.size())
-                next.push_back(net.create_xor(new_operands[i], new_operands[i+1]));
-            else
-                next.push_back(new_operands[i]);
+    while (q.size() > 1) {
+        auto a = q.front(); q.pop();
+        auto b = q.front(); q.pop();
+        q.push(new_xag.create_xor(a, b));
+    }
+    return q.front();
+}
+
+mockturtle::xag_network xag_path_compression(const mockturtle::xag_network& xag) {
+    mockturtle::xag_network new_xag;
+    std::unordered_map<mockturtle::xag_network::node, mockturtle::xag_network::signal> old_to_new;
+
+    xag.foreach_pi([&](auto node) {
+        old_to_new[node] = new_xag.create_pi();
+    });
+
+    old_to_new[xag.get_node(xag.get_constant(false))] = new_xag.get_constant(false);
+    old_to_new[xag.get_node(xag.get_constant(true))]  = new_xag.get_constant(true);
+
+    mockturtle::topo_view topo{xag};
+    topo.foreach_node([&](auto node) {
+        if (xag.is_constant(node) || xag.is_pi(node)) return;
+
+        if (xag.is_and(node)) {
+            std::vector<mockturtle::xag_network::signal> children;
+            xag.foreach_fanin(node, [&](auto const& f) {
+                auto child_node = xag.get_node(f);
+                auto new_sig = old_to_new[child_node];
+                if (xag.is_complemented(f)) new_sig = !new_sig;
+                children.push_back(new_sig);
+            });
+            auto new_sig = new_xag.create_and(children[0], children[1]);
+            for (size_t i = 2; i < children.size(); ++i)
+                new_sig = new_xag.create_and(new_sig, children[i]);
+            old_to_new[node] = new_sig;
         }
-        new_operands.swap(next);
-    }
-    net.create_po(new_operands[0]);
-    return net;
-}
+        else if (xag.is_xor(node)) {
+            std::vector<mockturtle::xag_network::signal> flat_signals;
+            xag.foreach_fanin(node, [&](auto const& f) {
+                collect_xor_signals(xag, f, flat_signals);
+            });
 
-xag_network xag_path_compression(const xag_network& xag) {
-    if (xag.num_pos() == 0) return xag;
-    auto po = xag.get_node(xag.make_signal(xag.get_po(0)));
-    if (!xag.is_xor(po)) return xag;
-    std::vector<signal<xag_network>> operands;
-    collect_xor_operands(xag, xag.make_signal(po), operands);
-    return rebuild_xor_tree(xag, operands);
+            std::vector<mockturtle::xag_network::signal> mapped_signals;
+            for (auto sig : flat_signals) {
+                auto child_node = xag.get_node(sig);
+                auto new_sig = old_to_new[child_node];
+                if (xag.is_complemented(sig)) new_sig = !new_sig;
+                mapped_signals.push_back(new_sig);
+            }
+
+            old_to_new[node] = build_balanced_xor_tree(new_xag, mapped_signals);
+        }
+    });
+
+    xag.foreach_po([&](auto const& po) {
+        auto node = xag.get_node(po);
+        auto new_sig = old_to_new[node];
+        if (xag.is_complemented(po)) new_sig = !new_sig;
+        new_xag.create_po(new_sig);
+    });
+
+    return mockturtle::cleanup_dangling(new_xag);
 }
 
 } // namespace chronosynth::xag

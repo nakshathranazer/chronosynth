@@ -36,8 +36,21 @@ uint32_t XAGOptimizer::computeFanoutPenalty(const mockturtle::xag_network& xag) 
     return penalty;
 }
 
+// Improved LUT estimate: assume each gate with <=6 inputs is one LUT,
+// larger fan-in requires additional LUTs (roughly one per extra 6 inputs).
 uint32_t XAGOptimizer::computeLUTEstimate(const mockturtle::xag_network& xag) {
-    return xag.num_gates();
+    uint32_t luts = 0;
+    xag.foreach_gate([&](auto node) {
+        uint32_t fanin = 0;
+        xag.foreach_fanin(node, [&](auto const&) { ++fanin; });
+        if (fanin <= 6) {
+            ++luts;
+        } else {
+            // Each 6-input LUT can cover up to 6 inputs
+            luts += (fanin + 5) / 6;
+        }
+    });
+    return luts;
 }
 
 double XAGOptimizer::computeCost(const mockturtle::xag_network& xag) {
@@ -68,9 +81,7 @@ std::pair<mockturtle::xag_network, OptimizationStats> XAGOptimizer::optimize(con
     stats.original_depth = computeDepth(xag);
     stats.original_cost = computeCost(xag);
     
-    // No actual optimizations to avoid heavy dependencies
-    mockturtle::xag_network opt = xag;
-    opt = xag_path_compression(opt);
+    mockturtle::xag_network opt = xag_path_compression(xag);
     
     stats.optimized_gates = opt.num_gates();
     stats.optimized_and_gates = computeAndCount(opt);

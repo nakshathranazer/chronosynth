@@ -1,9 +1,6 @@
 #include "chronosynth/xag/control_ir.h"
 #include "chronosynth/xag/feedforward_detector.h"
 #include "chronosynth/xag/rtl_optimizer.h"
-#include "chronosynth/xag/feedforward_detector.h"
-#include "chronosynth/xag/feedforward_detector.h"
-#include "chronosynth/xag/feedforward_detector.h"
 #include <nlohmann/json.hpp>
 #include <fstream>
 

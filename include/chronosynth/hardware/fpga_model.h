@@ -4,12 +4,12 @@
 #include <cstdint>
 #include <string>
 #include <stdexcept>
+#include "resource.h"
 
 namespace chronosynth::hardware {
 
 class FPGAModel {
 public:
-    // Constructor with all parameters; throws std::invalid_argument if validation fails.
     FPGAModel(uint64_t lut_capacity,
               uint64_t dsp_slices,
               uint64_t block_rams,
@@ -17,7 +17,6 @@ public:
               uint64_t intra_region_delay_ps,
               uint64_t inter_region_delay_ps);
 
-    // Getters
     uint64_t getLutCapacity() const { return lut_capacity_; }
     uint64_t getDspSlices() const { return dsp_slices_; }
     uint64_t getBlockRams() const { return block_rams_; }
@@ -25,7 +24,7 @@ public:
     uint64_t getIntraRegionDelayPs() const { return intra_region_delay_ps_; }
     uint64_t getInterRegionDelayPs() const { return inter_region_delay_ps_; }
 
-    // Returns a string with a human-readable summary
+    ResourceManager getResourceManager() const;
     std::string toString() const;
 
 private:
@@ -36,10 +35,9 @@ private:
     uint64_t intra_region_delay_ps_;
     uint64_t inter_region_delay_ps_;
 
-    void validate(); // throws if any parameter is invalid
+    void validate();
 };
 
-// Predefined model for Xilinx UltraScale+ (or similar) as per  spec.
 FPGAModel getDefaultFPGAModel();
 
 } // namespace chronosynth::hardware

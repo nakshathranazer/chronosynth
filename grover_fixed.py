@@ -1,4 +1,4 @@
-#!/home/msi/anaconda3/envs/tweedle_build/bin/python
+#!/usr/bin/env python3
 import sys
 import json
 import math

@@ -1,8 +1,15 @@
 #include "chronosynth/control/control_ir_generator.h"
+#include "chronosynth/hardware/decoder_model.h"
 #include <algorithm>
 #include <map>
 
 namespace chronosynth::control {
+
+// Default parameter sets (can be overridden)
+static std::string default_pulse_amplitude = "1.0";
+static std::string default_pulse_frequency = "4.5e9";
+static std::string default_measure_integration = "50ns";
+static std::string default_feedback_destination = "decoder_fpga";
 
 std::string opcodeToString(Opcode op) {
     switch (op) {
@@ -29,28 +36,37 @@ std::vector<Instruction> generateInstructions(const std::vector<scheduling::Oper
     std::vector<Instruction> instructions;
     for (const auto& op : ops) {
         auto it = schedule.start_times.find(op.id);
-        if (it == schedule.start_times.end()) continue; // should not happen
+        if (it == schedule.start_times.end()) continue;
         uint64_t start = it->second;
-        // Determine opcode from the opcode field, default to DIGITAL.
         Opcode opcode = stringToOpcode(op.opcode);
         Instruction inst;
         inst.start_time_ns = start;
         inst.duration_ns = op.latency_ns;
         inst.opcode = opcode;
         inst.resource_id = op.resource;
-        // Parameters: we can add some default parameters based on opcode.
-        if (opcode == Opcode::PULSE) {
-            inst.parameters = {"amplitude=1.0", "frequency=4.5e9"};
-        } else if (opcode == Opcode::MEASURE) {
-            inst.parameters = {"integration_time=50ns"};
-        } else if (opcode == Opcode::FEEDBACK) {
-            inst.parameters = {"destination=decoder_fpga"};
-        } else {
-            inst.parameters = {};
+
+        // Parameters from defaults (could be made configurable)
+        switch (opcode) {
+            case Opcode::PULSE:
+                inst.parameters = {"amplitude=" + default_pulse_amplitude,
+                                   "frequency=" + default_pulse_frequency};
+                break;
+            case Opcode::MEASURE:
+                inst.parameters = {"integration_time=" + default_measure_integration};
+                break;
+            case Opcode::FEEDBACK:
+                inst.parameters = {"destination=" + default_feedback_destination};
+                // Use decoder send latency if op has none?
+                if (op.latency_ns == 0) {
+                    chronosynth::hardware::DecoderModel decoder;
+                    inst.duration_ns = decoder.send_latency_ns;
+                }
+                break;
+            default:
+                inst.parameters = {};
         }
         instructions.push_back(inst);
     }
-    // Sort by start time.
     std::sort(instructions.begin(), instructions.end(),
               [](const Instruction& a, const Instruction& b) {
                   return a.start_time_ns < b.start_time_ns;

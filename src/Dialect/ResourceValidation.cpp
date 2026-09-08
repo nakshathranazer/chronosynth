@@ -1,6 +1,9 @@
 #include "chronosynth/Dialect/ResourceValidation.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/Pass.h"
+#include "chronosynth/hardware/fpga_model.h"
+#include "chronosynth/hardware/resource.h"
+#include <string>
 
 namespace chrono {
 namespace {
@@ -12,15 +15,31 @@ public:
 
     void runOnOperation() override {
         auto module = getOperation();
+        // Get default FPGA model and its resource manager
+        auto fpga = chronosynth::hardware::getDefaultFPGAModel();
+        auto rm = fpga.getResourceManager();
+
         bool hasError = false;
         module->walk([&](mlir::Operation* op) {
             if (auto attr = op->getAttrOfType<mlir::StringAttr>("resource")) {
-                auto name = attr.getValue();
-                if (name.empty()) {
-                    op->emitError("empty resource name");
+                std::string resName = attr.getValue().str();
+                // Map resource prefix to pool
+                std::string pool;
+                if (resName.rfind("lut", 0) == 0) {
+                    pool = "lut";
+                } else if (resName.rfind("dsp", 0) == 0) {
+                    pool = "dsp";
+                } else if (resName.rfind("bram", 0) == 0) {
+                    pool = "bram";
+                } else {
+                    op->emitError("unknown resource type: " + resName);
+                    hasError = true;
+                    return;
+                }
+                if (!rm.allocate(pool, 1)) {
+                    op->emitError("resource capacity exceeded for: " + resName);
                     hasError = true;
                 }
-                // Additional checks can be added here
             }
         });
         if (hasError) signalPassFailure();

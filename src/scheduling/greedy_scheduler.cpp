@@ -54,62 +54,69 @@ std::optional<Schedule> GreedyScheduler::schedule(const std::vector<Operation>& 
             }
         }
 
+        // Resource conflicts (including memory ports)
+        auto try_schedule = [&](const std::string& resource_key, uint64_t candidate) {
+            auto& intervals = resource_intervals[resource_key];
+            bool conflict = true;
+            while (conflict) {
+                conflict = false;
+                for (const auto& [st, en] : intervals) {
+                    if (candidate < en && candidate + op->latency_ns > st) {
+                        candidate = en;
+                        conflict = true;
+                        break;
+                    }
+                }
+            }
+            return candidate;
+        };
+
         if (!op->resource.empty()) {
-            auto& intervals = resource_intervals[op->resource];
-            uint64_t candidate = earliest;
-            bool conflict = true;
-            while (conflict) {
-                conflict = false;
-                for (const auto& [st, en] : intervals) {
-                    if (candidate < en && candidate + op->latency_ns > st) {
-                        candidate = en;
-                        conflict = true;
-                        break;
-                    }
-                }
-            }
-            earliest = candidate;
-            intervals.push_back({earliest, earliest + op->latency_ns});
+            earliest = try_schedule(op->resource, earliest);
         }
-
         if (op->memory_port.has_value()) {
-            std::string mem_res = "mem_" + std::to_string(op->memory_port.value());
-            auto& intervals = resource_intervals[mem_res];
-            uint64_t candidate = earliest;
-            bool conflict = true;
-            while (conflict) {
-                conflict = false;
-                for (const auto& [st, en] : intervals) {
-                    if (candidate < en && candidate + op->latency_ns > st) {
-                        candidate = en;
-                        conflict = true;
-                        break;
-                    }
-                }
-            }
-            earliest = candidate;
-            intervals.push_back({earliest, earliest + op->latency_ns});
+            std::string mem_res = "mem_" + op->memory_port.value();
+            earliest = try_schedule(mem_res, earliest);
         }
 
-        if (op->jitter.has_value() && op->jitter.value() > 0) {
-            uint64_t rem = earliest % op->jitter.value();
-            if (rem != 0) earliest += op->jitter.value() - rem;
+        // Jitter alignment – after conflicts, then re-check conflicts if necessary
+        if (op->jitter_ns.has_value() && op->jitter_ns.value() > 0) {
+            uint64_t rem = earliest % op->jitter_ns.value();
+            if (rem != 0) {
+                earliest += op->jitter_ns.value() - rem;
+                // Re-check conflicts because we moved start
+                if (!op->resource.empty()) {
+                    earliest = try_schedule(op->resource, earliest);
+                }
+                if (op->memory_port.has_value()) {
+                    std::string mem_res = "mem_" + op->memory_port.value();
+                    earliest = try_schedule(mem_res, earliest);
+                }
+            }
         }
 
         start_times[id] = earliest;
         sched.makespan_ns = std::max(sched.makespan_ns, earliest + op->latency_ns);
+        // Record intervals
+        if (!op->resource.empty()) {
+            resource_intervals[op->resource].push_back({earliest, earliest + op->latency_ns});
+        }
+        if (op->memory_port.has_value()) {
+            std::string mem_res = "mem_" + op->memory_port.value();
+            resource_intervals[mem_res].push_back({earliest, earliest + op->latency_ns});
+        }
     }
 
     sched.start_times = start_times;
     std::ostringstream diag;
     bool all_ok = true;
     for (const auto& op : ops) {
-        if (op.deadline.has_value()) {
+        if (op.deadline_ns.has_value()) {
             uint64_t end = start_times[op.id] + op.latency_ns;
-            if (end > op.deadline.value()) {
+            if (end > op.deadline_ns.value()) {
                 all_ok = false;
                 diag << "Op " << op.id << " misses deadline (start=" << start_times[op.id]
-                     << ", latency=" << op.latency_ns << ", deadline=" << op.deadline.value() << ")\n";
+                     << ", latency=" << op.latency_ns << ", deadline=" << op.deadline_ns.value() << ")\n";
             }
         }
     }

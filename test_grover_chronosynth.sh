@@ -1,12 +1,11 @@
-#!/bin/bash
+#!/usr/bin/env bash
 set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_DIR="$SCRIPT_DIR/build"
-MOCKTURTLE_BUILD="/home/msi/Combination/mockturtle-master/build"
-PYTHON_EXE="/home/msi/anaconda3/envs/tweedle_build/bin/python"
+BUILD_DIR="${BUILD_DIR:-$SCRIPT_DIR/build}"
+MOCKTURTLE_BUILD="${MOCKTURTLE_BUILD:-/home/msi/Combination/mockturtle-master/build}"
+PYTHON_EXE="${PYTHON_EXE:-python3}"
+TWEEDLEDUM_PYTHON="${TWEEDLEDUM_PYTHON:-/home/msi/Combination/mockturtle-master/lib/tweedledum/python}"
 
-# Add both the chronosynth build dir and tweedledum python dir
-TWEEDLEDUM_PYTHON="/home/msi/Combination/mockturtle-master/lib/tweedledum/python"
 export PYTHONPATH="$BUILD_DIR:$TWEEDLEDUM_PYTHON:$PYTHONPATH"
 
 cd "$MOCKTURTLE_BUILD"

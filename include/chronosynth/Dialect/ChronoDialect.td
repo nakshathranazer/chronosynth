@@ -34,12 +34,12 @@ def DeadlineAttr : AttrDef<Chrono_Dialect, "Deadline"> {
 }
 
 // ---------- Operations ----------
+
 def PrepareXOp : Op<Chrono_Dialect, "prepare_x"> {
   let summary = "Prepare X-type ancilla";
   let arguments = (ins Variadic<AnyType>:$qubits);
   let results = (outs Variadic<AnyType>:$results);
 }
-
 def PrepareZOp : Op<Chrono_Dialect, "prepare_z"> {
   let summary = "Prepare Z-type ancilla";
   let arguments = (ins Variadic<AnyType>:$qubits);

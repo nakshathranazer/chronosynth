@@ -2,7 +2,8 @@
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/Pass/Pass.h"
-#include "mlir/Support/LogicalResult.h"
+#include "llvm/ADT/StringMap.h"
+#include <nlohmann/json.hpp>
 #include <iostream>
 
 using namespace mlir;
@@ -17,34 +18,52 @@ public:
 
     void runOnOperation() override {
         auto module = getOperation();
-        bool hasError = false;
+        llvm::StringMap<TimingInfo> timingMap;
+
         module->walk([&](Operation* op) {
-            // Extract latency (if present)
             if (auto latencyAttr = op->getAttrOfType<IntegerAttr>("latency")) {
-                auto latency = latencyAttr.getValue().getZExtValue();
-                // Extract resource (if present)
-                std::string resource = "unknown";
+                TimingInfo info;
+                info.latency_ns = latencyAttr.getValue().getZExtValue();
                 if (auto resAttr = op->getAttrOfType<StringAttr>("resource")) {
-                    resource = resAttr.getValue().str();
+                    info.resource = resAttr.getValue().str();
+                } else {
+                    info.resource = "unknown";
                 }
-                // Extract deadline (optional)
-                uint64_t deadline = 0;
                 if (auto dlAttr = op->getAttrOfType<IntegerAttr>("deadline")) {
-                    deadline = dlAttr.getValue().getZExtValue();
+                    info.deadline_ns = dlAttr.getValue().getZExtValue();
+                } else {
+                    info.deadline_ns = 0;
                 }
-                // Here we would store this timing info in a side table
-                // or attach it to a corresponding XAG node.
-                // For demonstration, we print it.
-                llvm::outs() << "TimingPreserver: op = " << op->getName()
-                             << ", latency = " << latency << " ns"
-                             << ", resource = " << resource;
-                if (deadline > 0) {
-                    llvm::outs() << ", deadline = " << deadline << " ns";
-                }
-                llvm::outs() << "\n";
+                std::string opName = op->getName().getStringRef().str();
+                timingMap[opName] = info;
             }
         });
-        if (hasError) signalPassFailure();
+
+        // Convert StringMap to JSON with proper std::string keys
+        nlohmann::json j;
+        for (const auto& entry : timingMap) {
+            std::string key = entry.getKey().str();   // convert StringRef to std::string
+            j[key] = {
+                {"latency_ns", entry.getValue().latency_ns},
+                {"deadline_ns", entry.getValue().deadline_ns},
+                {"resource", entry.getValue().resource}
+            };
+        }
+
+        // Attach JSON string as module attribute
+        std::string json_str = j.dump();
+        module->setAttr("chrono.timing_info",
+                        StringAttr::get(module.getContext(), json_str));
+
+        // Optional debug output
+        llvm::outs() << "TimingPreserver: extracted timing for "
+                     << timingMap.size() << " operations:\n";
+        for (const auto& entry : timingMap) {
+            llvm::outs() << "  " << entry.getKey() << ": "
+                         << entry.getValue().latency_ns << " ns, resource='"
+                         << entry.getValue().resource << "', deadline="
+                         << entry.getValue().deadline_ns << " ns\n";
+        }
     }
 };
 

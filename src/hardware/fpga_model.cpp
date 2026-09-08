@@ -26,10 +26,16 @@ void FPGAModel::validate() {
     if (clock_regions_ == 0) throw std::invalid_argument("Clock regions must be > 0");
     if (intra_region_delay_ps_ == 0) throw std::invalid_argument("Intra-region delay must be > 0");
     if (inter_region_delay_ps_ == 0) throw std::invalid_argument("Inter-region delay must be > 0");
-    // Optionally check that intra_region_delay < inter_region_delay (usually true)
-    if (intra_region_delay_ps_ >= inter_region_delay_ps_) {
+    if (intra_region_delay_ps_ >= inter_region_delay_ps_)
         throw std::invalid_argument("Intra-region delay must be less than inter-region delay");
-    }
+}
+
+ResourceManager FPGAModel::getResourceManager() const {
+    ResourceManager rm;
+    rm.addResource({Resource::Type::LUT, "lut", lut_capacity_, 0.0});
+    rm.addResource({Resource::Type::DSP, "dsp", dsp_slices_, 0.0});
+    rm.addResource({Resource::Type::BRAM, "bram", block_rams_, 0.0});
+    return rm;
 }
 
 std::string FPGAModel::toString() const {
@@ -45,8 +51,6 @@ std::string FPGAModel::toString() const {
 }
 
 FPGAModel getDefaultFPGAModel() {
-    // Parameters : LUT 63,400; DSP 220; BRAM 630; clock regions 24;
-    // intra 120ps; inter 300ps.
     return FPGAModel(63400, 220, 630, 24, 120, 300);
 }
 
