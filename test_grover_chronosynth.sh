@@ -3,7 +3,12 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${BUILD_DIR:-$SCRIPT_DIR/build}"
 MOCKTURTLE_BUILD="${MOCKTURTLE_BUILD:-/home/msi/Combination/mockturtle-master/build}"
-PYTHON_EXE="${PYTHON_EXE:-python3}"
+# Use conda python if available, otherwise fall back to python3
+if [ -x "/home/msi/anaconda3/envs/tweedle_build/bin/python" ]; then
+    PYTHON_EXE="${PYTHON_EXE:-/home/msi/anaconda3/envs/tweedle_build/bin/python}"
+else
+    PYTHON_EXE="${PYTHON_EXE:-python3}"
+fi
 TWEEDLEDUM_PYTHON="${TWEEDLEDUM_PYTHON:-/home/msi/Combination/mockturtle-master/lib/tweedledum/python}"
 
 export PYTHONPATH="$BUILD_DIR:$TWEEDLEDUM_PYTHON:$PYTHONPATH"
