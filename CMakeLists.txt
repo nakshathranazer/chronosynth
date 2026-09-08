@@ -250,3 +250,20 @@ add_executable(test_control_ir_generator tests/unit/cpp/test_control_ir_generato
 target_link_libraries(test_control_ir_generator chronosynth_control)
 target_include_directories(test_control_ir_generator PRIVATE include)
 add_test(NAME test_control_ir_generator COMMAND test_control_ir_generator)
+
+# MLIR-to-XAG conversion library
+if(CHRONOSYNTH_USE_MLIR)
+    add_library(chronosynth_conversion STATIC
+        src/Conversion/MLIRToXAG.cpp
+    )
+    target_include_directories(chronosynth_conversion PUBLIC include ${MLIR_INCLUDE_DIRS} ${MOCKTURTLE_INCLUDE_DIR})
+    target_link_libraries(chronosynth_conversion PUBLIC chronosynth_dialect chronosynth_xag_opt)
+    target_compile_options(chronosynth_conversion PRIVATE -fno-rtti)
+
+    add_executable(test_mlir_to_xag tests/unit/cpp/test_mlir_to_xag.cpp)
+target_compile_options(test_mlir_to_xag PRIVATE -fno-rtti)
+    target_link_libraries(test_mlir_to_xag PRIVATE chronosynth_conversion)
+target_link_libraries(test_mlir_to_xag PRIVATE MLIRArithDialect)
+    target_include_directories(test_mlir_to_xag PRIVATE include)
+    add_test(NAME test_mlir_to_xag COMMAND test_mlir_to_xag)
+endif()

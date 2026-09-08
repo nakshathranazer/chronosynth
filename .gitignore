@@ -1,16 +1,21 @@
 build/
+_deps/
+lib/
+Testing/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 Makefile
-*.bak
 *.o
-*.so
 *.a
-_deps/
-lib/
-Testing/
+*.so
+*.bak
 debug_*.txt
 debug_*.log
 out.txt
 apply_all_fixes.sh
+cmake_debug_report.txt
+cmake_trace.log
+"cmakereference sept 4 2026"
+steps
+test_oracle.v
