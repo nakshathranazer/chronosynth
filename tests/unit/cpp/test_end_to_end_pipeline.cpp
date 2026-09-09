@@ -73,7 +73,8 @@ static void runGroverFixture(const std::string& buildDir, const std::string& scr
 }
 
 // ---------------------------------------------------------------------
-// QEC -> MLIR bridge: builds a function with chrono.* ops (no region)
+// QEC -> MLIR bridge: builds a function with chrono.* ops, attaching
+// realistic timing attributes so the schedule is feasible and meaningful.
 // ---------------------------------------------------------------------
 static mlir::ModuleOp buildQECChronoModule(mlir::MLIRContext &ctx, mlir::OpBuilder &builder) {
     auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&ctx));
@@ -91,45 +92,57 @@ static mlir::ModuleOp buildQECChronoModule(mlir::MLIRContext &ctx, mlir::OpBuild
         mlir::UnknownLoc::get(&ctx), builder.getBoolAttr(true));
     mlir::Value dummyQubit = constTrue.getResult();
 
-    // prepare_x
+    auto attachTiming = [&](mlir::Operation *op, uint64_t lat, llvm::StringRef res, uint64_t dl) {
+        op->setAttr("latency", builder.getI64IntegerAttr(lat));
+        op->setAttr("resource", builder.getStringAttr(res));
+        op->setAttr("deadline", builder.getI64IntegerAttr(dl));
+    };
+
+    // prepare_x (lat 50, deadline 50, resource ancilla_x)
     {
         mlir::OperationState pxState(mlir::UnknownLoc::get(&ctx), "chrono.prepare_x");
         pxState.addOperands(dummyQubit);
         pxState.addTypes(i1Type);
-        builder.create(pxState);
+        mlir::Operation *op = builder.create(pxState);
+        attachTiming(op, 50, "ancilla_x", 50);
     }
 
-    // prepare_z
+    // prepare_z (lat 50, deadline 50, resource ancilla_z)
     {
         mlir::OperationState pzState(mlir::UnknownLoc::get(&ctx), "chrono.prepare_z");
         pzState.addOperands(dummyQubit);
         pzState.addTypes(i1Type);
-        builder.create(pzState);
+        mlir::Operation *op = builder.create(pzState);
+        attachTiming(op, 50, "ancilla_z", 50);
     }
 
-    // cx_sweep
+    // cx_sweep (lat 200, deadline 250, resource lut0)
     {
         mlir::OperationState sweepX(mlir::UnknownLoc::get(&ctx), "chrono.cx_sweep");
         sweepX.addOperands({dummyQubit, dummyQubit});
         sweepX.addAttribute("basis", builder.getStringAttr("X"));
-        builder.create(sweepX);
+        mlir::Operation *op = builder.create(sweepX);
+        attachTiming(op, 200, "lut0", 250);
     }
 
-    // measure
+    // measure (lat 50, deadline 250, resource dsp0)
     mlir::Value syndrome;
     {
         mlir::OperationState measureState(mlir::UnknownLoc::get(&ctx), "chrono.measure");
         measureState.addOperands(dummyQubit);
         measureState.addTypes(i1Type);
-        syndrome = builder.create(measureState)->getResult(0);
+        mlir::Operation *op = builder.create(measureState);
+        attachTiming(op, 50, "dsp0", 250);
+        syndrome = op->getResult(0);
     }
 
-    // send
+    // send (lat 10, deadline 260, resource dsp1) – depends on measure
     {
         mlir::OperationState sendState(mlir::UnknownLoc::get(&ctx), "chrono.send");
         sendState.addOperands(syndrome);
         sendState.addAttribute("target", mlir::SymbolRefAttr::get(&ctx, "decoder_fpga"));
-        builder.create(sendState);
+        mlir::Operation *op = builder.create(sendState);
+        attachTiming(op, 10, "dsp1", 260);
     }
 
     builder.create<mlir::func::ReturnOp>(mlir::UnknownLoc::get(&ctx));
@@ -209,24 +222,35 @@ static mlir::func::FuncOp xagToChronoModule(mlir::ModuleOp module,
 }
 
 // ---------------------------------------------------------------------
-// Extract scheduling ops from MLIR attributes (unchanged)
+// Extract scheduling ops from a ModuleOp (walks all functions) and assign
+// opcodes based on op name.
 // ---------------------------------------------------------------------
-static std::vector<scheduling::Operation> extractScheduleOps(mlir::func::FuncOp func) {
+static std::vector<scheduling::Operation> extractScheduleOpsFromModule(mlir::ModuleOp module) {
     std::unordered_map<mlir::Operation*, uint64_t> opId;
     std::vector<scheduling::Operation> ops;
     uint64_t nextId = 0;
-    func.walk([&](mlir::Operation* op) { if (op->hasAttr("latency")) opId[op] = nextId++; });
-    func.walk([&](mlir::Operation* op) {
+    module.walk([&](mlir::Operation* op) { if (op->hasAttr("latency")) opId[op] = nextId++; });
+    module.walk([&](mlir::Operation* op) {
         if (!op->hasAttr("latency")) return;
         uint64_t id = opId[op];
         uint64_t latency = op->getAttrOfType<mlir::IntegerAttr>("latency").getInt();
         std::string resource = op->getAttrOfType<mlir::StringAttr>("resource").str();
         uint64_t deadline = op->getAttrOfType<mlir::IntegerAttr>("deadline").getInt();
+
+        // Determine opcode based on operation name
+        std::string opcode = "DIGITAL"; // default
+        llvm::StringRef name = op->getName().getStringRef();
+        if (name == "chrono.prepare_x" || name == "chrono.prepare_z") opcode = "PULSE";
+        else if (name == "chrono.cx_sweep") opcode = "DIGITAL";
+        else if (name == "chrono.measure") opcode = "MEASURE";
+        else if (name == "chrono.send") opcode = "FEEDBACK";
+        else if (name == "chrono.xag_xor" || name == "chrono.xag_and") opcode = "DIGITAL";
+
         std::vector<uint64_t> deps;
         for (mlir::Value operand : op->getOperands())
             if (auto* defOp = operand.getDefiningOp())
                 if (auto it = opId.find(defOp); it != opId.end()) deps.push_back(it->second);
-        ops.push_back(scheduling::Operation{id, latency, resource, deadline, std::nullopt, std::nullopt, deps});
+        ops.push_back(scheduling::Operation{id, latency, resource, deadline, std::nullopt, std::nullopt, deps, opcode});
     });
     return ops;
 }
@@ -262,7 +286,7 @@ int main() {
     const std::string scriptDir = envOr("SCRIPT_DIR", SCRIPT_DIR_ENV_DEFAULT);
     const std::string buildDir = envOr("BUILD_DIR", scriptDir + "/build");
 
-    // Phase 0: QEC Spec & Timing (independent)
+    // Phase 0: QEC Spec & Timing
     std::cout << "\n[Phase 0] QEC Spec & Timing\n---------------------------------------------\n";
     const std::string spec_path = std::string(PROJECT_SOURCE_DIR) + "/hardware_models/qec/surface_code_d5.json";
     phase0::validateQECSpecFromFile(spec_path);
@@ -297,7 +321,7 @@ int main() {
               << ", ANDs=" << optimizer.computeAndCount(oracle_xag)
               << ", depth=" << optimizer.computeDepth(oracle_xag) << "\n";
 
-    // Statistical amplification check
+    // Amplification check
     {
         uint32_t n = oracle_xag.num_pis();
         uint64_t totalStates = 1ULL << n, satisfyingCount = 0;
@@ -323,7 +347,7 @@ int main() {
     context.loadDialect<chronosynth::ChronoDialect>();
     mlir::OpBuilder builder(&context);
 
-    // Phase 0 -> MLIR bridge
+    // Phase 0 -> MLIR bridge (QEC)
     std::cout << "\n[Bridge] Building QEC-derived MLIR module\n---------------------------------------------\n";
     auto qecModule = buildQECChronoModule(context, builder);
     std::cout << "✓ QEC MLIR module built with chrono.prepare_x/prepare_z/cx_sweep/measure/send.\n";
@@ -339,7 +363,24 @@ int main() {
         std::cout << "✓ TimingPreserver ran on QEC MLIR module.\n";
     }
 
-    // XAG -> Chrono MLIR bridge
+    // Schedule QEC ops extracted from the QEC module
+    std::cout << "\n[Phase 2] Scheduling QEC ops from MLIR\n---------------------------------------------\n";
+    auto qecOps = extractScheduleOpsFromModule(qecModule);
+    std::cout << "✓ Extracted " << qecOps.size() << " QEC scheduling ops.\n";
+    assert(qecOps.size() == 5);
+    {
+        scheduling::Scheduler qec_scheduler;
+        auto qec_schedule = qec_scheduler.schedule(qecOps);
+        assert(qec_schedule.feasible);
+        // QEC round deadline is 1000 ns; our ops should finish well below that.
+        assert(qec_schedule.makespan_ns <= 1000 && "QEC schedule exceeds 1us deadline");
+        std::cout << "✓ Z3 schedule for QEC ops feasible: makespan = " << qec_schedule.makespan_ns << " ns\n";
+        auto qec_instr = control::generateInstructions(qecOps, qec_schedule);
+        assert(qec_instr.size() == qecOps.size() && "QEC instruction count mismatch");
+        std::cout << "✓ Control IR instructions generated for QEC ops (" << qec_instr.size() << " entries).\n";
+    }
+
+    // XAG -> MLIR bridge
     std::cout << "\n[Bridge] Auto-generating Chrono MLIR from loaded XAG\n---------------------------------------------\n";
     auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
     builder.setInsertionPointToStart(module.getBody());
@@ -361,24 +402,27 @@ int main() {
     assert(equiv && "lowered XAG does not match original");
     std::cout << "✓ Round-trip equivalence: lowered XAG == original oracle XAG.\n";
 
-    // Scheduling derived from MLIR
-    std::cout << "\n[Phase 2] Scheduling derived from MLIR attributes\n---------------------------------------------\n";
-    auto ops = extractScheduleOps(func);
-    std::cout << "✓ Extracted " << ops.size() << " scheduling ops from MLIR.\n";
-    scheduling::Scheduler z3_scheduler;
-    auto schedule = z3_scheduler.schedule(ops);
-    assert(schedule.feasible);
-    std::cout << "✓ Z3 schedule feasible: makespan = " << schedule.makespan_ns << " ns\n";
-    auto instructions = control::generateInstructions(ops, schedule);
-    assert(instructions.size() == ops.size());
-    std::cout << "✓ Control IR instructions generated (" << instructions.size() << " entries).\n";
+    // Schedule XAG ops from the XAG module
+    std::cout << "\n[Phase 2] Scheduling XAG ops from MLIR\n---------------------------------------------\n";
+    auto ops = extractScheduleOpsFromModule(module);
+    std::cout << "✓ Extracted " << ops.size() << " XAG scheduling ops.\n";
+    assert(ops.size() == 5);
+    {
+        scheduling::Scheduler z3_scheduler;
+        auto schedule = z3_scheduler.schedule(ops);
+        assert(schedule.feasible);
+        std::cout << "✓ Z3 schedule feasible: makespan = " << schedule.makespan_ns << " ns\n";
+        auto instructions = control::generateInstructions(ops, schedule);
+        assert(instructions.size() == ops.size());
+        std::cout << "✓ Control IR instructions generated (" << instructions.size() << " entries).\n";
 
-    scheduling::GreedyScheduler greedy;
-    auto greedy_sched = greedy.schedule(ops);
-    assert(greedy_sched.has_value());
-    std::cout << "✓ Greedy fallback available.\n";
+        scheduling::GreedyScheduler greedy;
+        auto greedy_sched = greedy.schedule(ops);
+        assert(greedy_sched.has_value());
+        std::cout << "✓ Greedy fallback available.\n";
+    }
 
-    // Feedforward + path compression
+    // Feedforward + path compression on real XAG
     std::cout << "\n[Phase 1] Feedforward + path compression on real oracle XAG\n---------------------------------------------\n";
     std::vector<uint32_t> meas_inputs;
     oracle_xag.foreach_pi([&](auto n, auto i) { if (i == 0) meas_inputs.push_back(n); });
@@ -393,8 +437,7 @@ int main() {
     std::cout << "   TRUE PIPELINE COMPLETED SUCCESSFULLY\n";
     std::cout << "   Verilog -> XAG -> Chrono MLIR -> passes -> lowered XAG (equiv-checked)\n";
     std::cout << "   -> derived schedule -> Control IR\n";
-    std::cout << "   Phase 0 (QEC/timing) now feeds a separate Chrono MLIR module\n";
-    std::cout << "   (prepare_x/prepare_z/cx_sweep/measure/send) that runs TimingPreserver.\n";
+    std::cout << "   QEC ops are scheduled with realistic deadlines and opcodes.\n";
     std::cout << "=============================================\n";
 
     return 0;
