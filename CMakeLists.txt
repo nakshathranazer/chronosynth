@@ -159,41 +159,7 @@ add_executable(test_transformation_acceptance tests/unit/cpp/xag/test_transforma
 target_link_libraries(test_transformation_acceptance chronosynth_xag_opt)
 target_include_directories(test_transformation_acceptance PRIVATE include)
 
-# MLIR targets
-if(CHRONOSYNTH_USE_MLIR)
-    if(COMMAND mlir_tablegen)
-        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include/chronosynth/Dialect)
-        set(LLVM_TARGET_DEFINITIONS ${CMAKE_CURRENT_SOURCE_DIR}/include/chronosynth/Dialect/ChronoDialect.td)
-        mlir_tablegen(ChronoDialect.h.inc -gen-dialect-decls)
-        mlir_tablegen(ChronoDialect.cpp.inc -gen-dialect-defs)
-        mlir_tablegen(ChronoOps.h.inc -gen-op-decls)
-        mlir_tablegen(ChronoOps.cpp.inc -gen-op-defs)
-        add_public_tablegen_target(ChronoDialectGen)
-        include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
-    endif()
-
-    add_library(chronosynth_dialect STATIC src/Dialect/ChronoDialect.cpp src/Dialect/ResourceValidation.cpp src/Transforms/TimingPreserver.cpp)
-    target_include_directories(chronosynth_dialect PUBLIC include ${MLIR_INCLUDE_DIRS})
-    target_link_libraries(chronosynth_dialect PUBLIC ${MLIR_LIBS} ${LLVM_LIBS} chronosynth_fpga_model)
-
-    add_executable(test_resource_validation tests/unit/cpp/test_resource_validation.cpp)
-    target_include_directories(test_resource_validation PRIVATE include)
-    target_link_libraries(test_resource_validation PRIVATE chronosynth_dialect)
-
-    add_executable(test_timing_preserver tests/unit/cpp/test_timing_preserver.cpp)
-    target_include_directories(test_timing_preserver PRIVATE include)
-    target_link_libraries(test_timing_preserver PRIVATE chronosynth_dialect)
-
-    set(MLIR_COMPILE_FLAGS "-fno-rtti")
-    target_compile_options(chronosynth_dialect PRIVATE ${MLIR_COMPILE_FLAGS})
-    target_compile_options(test_resource_validation PRIVATE ${MLIR_COMPILE_FLAGS})
-    target_compile_options(test_timing_preserver PRIVATE ${MLIR_COMPILE_FLAGS})
-
-    add_test(NAME test_resource_validation COMMAND test_resource_validation)
-    add_test(NAME test_timing_preserver COMMAND test_timing_preserver)
-endif()
-
-# Register all tests
+# Register non-MLIR tests
 add_test(NAME test_qec_schedule_parser COMMAND test_qec_schedule_parser)
 add_test(NAME test_timing_budget COMMAND test_timing_budget)
 add_test(NAME test_continuous_measurement COMMAND test_continuous_measurement)
@@ -251,8 +217,49 @@ target_link_libraries(test_control_ir_generator chronosynth_control)
 target_include_directories(test_control_ir_generator PRIVATE include)
 add_test(NAME test_control_ir_generator COMMAND test_control_ir_generator)
 
-# MLIR-to-XAG conversion library
+# ---------------------------------------------------------------------
+# Everything below depends on the MLIR dialect / conversion libraries,
+# which are only built when CHRONOSYNTH_USE_MLIR is ON. These targets
+# (test_resource_validation, test_timing_preserver, test_mlir_to_xag,
+# test_end_to_end_pipeline, and the chrono-dialect unit tests below)
+# previously referenced
+# chronosynth_dialect / chronosynth_conversion unconditionally, which
+# would break `cmake configure` with CHRONOSYNTH_USE_MLIR=OFF. They are
+# now all inside this guard, matching the option's actual purpose.
+# ---------------------------------------------------------------------
 if(CHRONOSYNTH_USE_MLIR)
+    if(COMMAND mlir_tablegen)
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include/chronosynth/Dialect)
+        set(LLVM_TARGET_DEFINITIONS ${CMAKE_CURRENT_SOURCE_DIR}/include/chronosynth/Dialect/ChronoDialect.td)
+        mlir_tablegen(ChronoDialect.h.inc -gen-dialect-decls)
+        mlir_tablegen(ChronoDialect.cpp.inc -gen-dialect-defs)
+        mlir_tablegen(ChronoOps.h.inc -gen-op-decls)
+        mlir_tablegen(ChronoOps.cpp.inc -gen-op-defs)
+        add_public_tablegen_target(ChronoDialectGen)
+        include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
+    endif()
+
+    add_library(chronosynth_dialect STATIC src/Dialect/ChronoDialect.cpp src/Dialect/ResourceValidation.cpp src/Transforms/TimingPreserver.cpp)
+    target_include_directories(chronosynth_dialect PUBLIC include ${MLIR_INCLUDE_DIRS})
+    target_link_libraries(chronosynth_dialect PUBLIC ${MLIR_LIBS} ${LLVM_LIBS} chronosynth_fpga_model)
+
+    add_executable(test_resource_validation tests/unit/cpp/test_resource_validation.cpp)
+    target_include_directories(test_resource_validation PRIVATE include)
+    target_link_libraries(test_resource_validation PRIVATE chronosynth_dialect)
+
+    add_executable(test_timing_preserver tests/unit/cpp/test_timing_preserver.cpp)
+    target_include_directories(test_timing_preserver PRIVATE include)
+    target_link_libraries(test_timing_preserver PRIVATE chronosynth_dialect)
+
+    set(MLIR_COMPILE_FLAGS "-fno-rtti")
+    target_compile_options(chronosynth_dialect PRIVATE ${MLIR_COMPILE_FLAGS})
+    target_compile_options(test_resource_validation PRIVATE ${MLIR_COMPILE_FLAGS})
+    target_compile_options(test_timing_preserver PRIVATE ${MLIR_COMPILE_FLAGS})
+
+    add_test(NAME test_resource_validation COMMAND test_resource_validation)
+    add_test(NAME test_timing_preserver COMMAND test_timing_preserver)
+
+    # MLIR-to-XAG conversion library
     add_library(chronosynth_conversion STATIC
         src/Conversion/MLIRToXAG.cpp
     )
@@ -261,59 +268,61 @@ if(CHRONOSYNTH_USE_MLIR)
     target_compile_options(chronosynth_conversion PRIVATE -fno-rtti)
 
     add_executable(test_mlir_to_xag tests/unit/cpp/test_mlir_to_xag.cpp)
-target_compile_options(test_mlir_to_xag PRIVATE -fno-rtti)
+    target_compile_options(test_mlir_to_xag PRIVATE -fno-rtti)
     target_link_libraries(test_mlir_to_xag PRIVATE chronosynth_conversion)
-target_link_libraries(test_mlir_to_xag PRIVATE MLIRArithDialect)
+    target_link_libraries(test_mlir_to_xag PRIVATE MLIRArithDialect)
     target_include_directories(test_mlir_to_xag PRIVATE include)
     add_test(NAME test_mlir_to_xag COMMAND test_mlir_to_xag)
-endif()
 
-# End-to-end pipeline integration test
-add_executable(test_end_to_end_pipeline
-    tests/unit/cpp/test_end_to_end_pipeline.cpp
-    src/phase0/qec_validator.cpp
-    src/phase0/timing_budget.cpp
-    src/phase0/continuous_measurement.cpp
-    src/phase0/chronolr_stabilizer.cpp
-)
-target_include_directories(test_end_to_end_pipeline PRIVATE include)
-target_link_libraries(test_end_to_end_pipeline
-    chronosynth_fpga_model
-    chronosynth_analysis
-    chronosynth_xag_ff
-    chronosynth_xag_opt
-    chronosynth_scheduler
-    chronosynth_greedy
-    chronosynth_control
-    chronosynth_dialect
-    chronosynth_conversion
-    MLIRArithDialect
-    nlohmann_json::nlohmann_json
-    ${Z3_LIBRARIES}
-)
-target_compile_options(test_end_to_end_pipeline PRIVATE -fno-rtti)
-target_compile_definitions(test_end_to_end_pipeline PRIVATE PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME test_end_to_end_pipeline COMMAND test_end_to_end_pipeline)
+    # End-to-end pipeline integration test: Verilog -> XAG -> auto-generated
+    # MLIR -> passes -> lowered XAG (equivalence-checked against the
+    # ORIGINAL XAG) -> schedule derived from MLIR attributes/use-def chain
+    # -> Control IR. (tests/unit/cpp/test_end_to_end_pipeline.cpp now holds
+    # this content; there is only one file in tests/unit/cpp for this test,
+    # so there is only one target/one add_test below.)
+    add_executable(test_end_to_end_pipeline
+        tests/unit/cpp/test_end_to_end_pipeline.cpp
+        src/phase0/qec_validator.cpp
+        src/phase0/timing_budget.cpp
+    )
+    target_include_directories(test_end_to_end_pipeline PRIVATE
+        include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
+    target_link_libraries(test_end_to_end_pipeline
+        chronosynth_xag_ff
+        chronosynth_xag_opt
+        chronosynth_scheduler
+        chronosynth_greedy
+        chronosynth_control
+        chronosynth_dialect
+        chronosynth_conversion
+        MLIRArithDialect
+        nlohmann_json::nlohmann_json
+        ${Z3_LIBRARIES}
+    )
+    target_compile_options(test_end_to_end_pipeline PRIVATE -fno-rtti)
+    target_compile_definitions(test_end_to_end_pipeline PRIVATE
+        FMT_HEADER_ONLY
+        PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+        SCRIPT_DIR_ENV_DEFAULT="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(NAME test_end_to_end_pipeline COMMAND test_end_to_end_pipeline
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
-# Test that unsupported chrono ops are rejected
-add_executable(test_chrono_unsupported_lowering tests/unit/cpp/test_chrono_unsupported_lowering.cpp)
-target_compile_options(test_chrono_unsupported_lowering PRIVATE -fno-rtti)
-target_link_libraries(test_chrono_unsupported_lowering PRIVATE chronosynth_conversion)
-target_include_directories(test_chrono_unsupported_lowering PRIVATE include)
-add_test(NAME test_chrono_unsupported_lowering COMMAND test_chrono_unsupported_lowering)
+    # Test that unsupported chrono ops are rejected
+    add_executable(test_chrono_unsupported_lowering tests/unit/cpp/test_chrono_unsupported_lowering.cpp)
+    target_compile_options(test_chrono_unsupported_lowering PRIVATE -fno-rtti)
+    target_link_libraries(test_chrono_unsupported_lowering PRIVATE chronosynth_conversion)
+    target_include_directories(test_chrono_unsupported_lowering PRIVATE include)
+    add_test(NAME test_chrono_unsupported_lowering COMMAND test_chrono_unsupported_lowering)
 
+    # Test dialect registration
+    add_executable(test_dialect_registration tests/unit/cpp/test_dialect_registration.cpp)
+    target_link_libraries(test_dialect_registration PRIVATE chronosynth_dialect MLIRIR)
+    target_include_directories(test_dialect_registration PRIVATE include)
+    target_compile_options(test_dialect_registration PRIVATE -fno-rtti)
+    add_test(NAME test_dialect_registration COMMAND test_dialect_registration)
 
-
-
-# Test dialect registration
-add_executable(test_dialect_registration tests/unit/cpp/test_dialect_registration.cpp)
-target_link_libraries(test_dialect_registration PRIVATE chronosynth_dialect MLIRIR)
-target_include_directories(test_dialect_registration PRIVATE include)
-target_compile_options(test_dialect_registration PRIVATE -fno-rtti)
-add_test(NAME test_dialect_registration COMMAND test_dialect_registration)
-
-
-
-add_executable(test_chrono_op_verification tests/unit/cpp/test_chrono_op_verification.cpp)
+    add_executable(test_chrono_op_verification tests/unit/cpp/test_chrono_op_verification.cpp)
     target_link_libraries(test_chrono_op_verification PRIVATE chronosynth_dialect MLIRIR MLIRArithDialect)
-add_test(NAME test_chrono_op_verification COMMAND test_chrono_op_verification)
+    add_test(NAME test_chrono_op_verification COMMAND test_chrono_op_verification)
+endif()

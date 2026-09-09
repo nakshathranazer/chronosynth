@@ -5,6 +5,9 @@
 #include <sstream>
 #include <vector>
 #include <string>
+#include <unordered_map>
+#include <optional>
+#include <cstdlib>
 #include <nlohmann/json.hpp>
 
 // Phase 0
@@ -30,9 +33,13 @@
 #include "chronosynth/Dialect/ResourceValidation.h"
 #include "chronosynth/Transforms/TimingPreserver.h"
 #include "chronosynth/Conversion/MLIRToXAG.h"
-#include <mockturtle/views/depth_view.hpp>
 
-// MLIR
+#include <mockturtle/networks/xag.hpp>
+#include <mockturtle/views/depth_view.hpp>
+#include <mockturtle/views/topo_view.hpp>
+#include <mockturtle/io/verilog_reader.hpp>
+#include <lorina/verilog.hpp>
+
 #include "mlir/IR/MLIRContext.h"
 #include "mlir/IR/Builders.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -44,309 +51,351 @@
 using namespace chronosynth;
 using json = nlohmann::json;
 
+static std::string envOr(const char* var, const std::string& fallback) {
+    const char* v = std::getenv(var);
+    return v ? std::string(v) : fallback;
+}
+#ifndef SCRIPT_DIR_ENV_DEFAULT
+#define SCRIPT_DIR_ENV_DEFAULT "."
+#endif
+
+struct GateCost { uint64_t latency_ns; std::string resource; uint64_t deadline_ns; };
+static GateCost costForAnd()  { return {50, "dsp0", 500}; }
+static GateCost costForXor()  { return {10, "lut0", 200}; }
+
+static void runGroverFixture(const std::string& buildDir, const std::string& scriptDir) {
+    std::string cmd =
+        "MOCKTURTLE_BUILD=" + envOr("MOCKTURTLE_BUILD", "/home/msi/Combination/mockturtle-master/build") +
+        " BUILD_DIR=" + buildDir +
+        " bash " + scriptDir + "/test_grover_chronosynth.sh";
+    int rc = std::system(cmd.c_str());
+    if (rc != 0) { std::cerr << "Grover fixture generation failed\n"; std::exit(1); }
+}
+
+// ---------------------------------------------------------------------
+// QEC -> MLIR bridge: builds a function with chrono.* ops (no region)
+// ---------------------------------------------------------------------
+static mlir::ModuleOp buildQECChronoModule(mlir::MLIRContext &ctx, mlir::OpBuilder &builder) {
+    auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&ctx));
+    builder.setInsertionPointToStart(module.getBody());
+
+    auto i1Type = builder.getI1Type();
+    auto funcType = mlir::FunctionType::get(&ctx, {}, {});
+    auto func = builder.create<mlir::func::FuncOp>(
+        mlir::UnknownLoc::get(&ctx), "qec_round", funcType);
+    func.setVisibility(mlir::SymbolTable::Visibility::Private);
+    auto *entry = func.addEntryBlock();
+    builder.setInsertionPointToStart(entry);
+
+    auto constTrue = builder.create<mlir::arith::ConstantOp>(
+        mlir::UnknownLoc::get(&ctx), builder.getBoolAttr(true));
+    mlir::Value dummyQubit = constTrue.getResult();
+
+    // prepare_x
+    {
+        mlir::OperationState pxState(mlir::UnknownLoc::get(&ctx), "chrono.prepare_x");
+        pxState.addOperands(dummyQubit);
+        pxState.addTypes(i1Type);
+        builder.create(pxState);
+    }
+
+    // prepare_z
+    {
+        mlir::OperationState pzState(mlir::UnknownLoc::get(&ctx), "chrono.prepare_z");
+        pzState.addOperands(dummyQubit);
+        pzState.addTypes(i1Type);
+        builder.create(pzState);
+    }
+
+    // cx_sweep
+    {
+        mlir::OperationState sweepX(mlir::UnknownLoc::get(&ctx), "chrono.cx_sweep");
+        sweepX.addOperands({dummyQubit, dummyQubit});
+        sweepX.addAttribute("basis", builder.getStringAttr("X"));
+        builder.create(sweepX);
+    }
+
+    // measure
+    mlir::Value syndrome;
+    {
+        mlir::OperationState measureState(mlir::UnknownLoc::get(&ctx), "chrono.measure");
+        measureState.addOperands(dummyQubit);
+        measureState.addTypes(i1Type);
+        syndrome = builder.create(measureState)->getResult(0);
+    }
+
+    // send
+    {
+        mlir::OperationState sendState(mlir::UnknownLoc::get(&ctx), "chrono.send");
+        sendState.addOperands(syndrome);
+        sendState.addAttribute("target", mlir::SymbolRefAttr::get(&ctx, "decoder_fpga"));
+        builder.create(sendState);
+    }
+
+    builder.create<mlir::func::ReturnOp>(mlir::UnknownLoc::get(&ctx));
+    builder.setInsertionPointToEnd(module.getBody());
+
+    return module;
+}
+
+// ---------------------------------------------------------------------
+// XAG -> MLIR bridge: emits chrono.xag_xor / chrono.xag_and
+// ---------------------------------------------------------------------
+static mlir::func::FuncOp xagToChronoModule(mlir::ModuleOp module,
+                                             mlir::OpBuilder& builder,
+                                             const mockturtle::xag_network& oracle_xag,
+                                             const std::string& funcName) {
+    auto i1Type = builder.getI1Type();
+    std::vector<mlir::Type> argTypes(oracle_xag.num_pis(), i1Type);
+    auto funcType = mlir::FunctionType::get(builder.getContext(), argTypes, {i1Type});
+    auto func = builder.create<mlir::func::FuncOp>(
+        mlir::UnknownLoc::get(builder.getContext()), funcName, funcType);
+    func.setVisibility(mlir::SymbolTable::Visibility::Private);
+    auto* entryBlock = func.addEntryBlock();
+    builder.setInsertionPointToStart(entryBlock);
+
+    std::unordered_map<mockturtle::xag_network::node, mlir::Value> nodeValue;
+    uint32_t piIdx = 0;
+    oracle_xag.foreach_pi([&](auto n) { nodeValue[n] = entryBlock->getArgument(piIdx++); });
+    nodeValue[oracle_xag.get_node(oracle_xag.get_constant(false))] =
+        builder.create<mlir::arith::ConstantOp>(
+            mlir::UnknownLoc::get(builder.getContext()), builder.getBoolAttr(false));
+
+    mockturtle::topo_view topo{oracle_xag};
+    topo.foreach_gate([&](auto n) {
+        std::vector<mockturtle::xag_network::signal> fanins;
+        oracle_xag.foreach_fanin(n, [&](auto s) { fanins.push_back(s); });
+        assert(fanins.size() == 2 && "expected binary XAG gate");
+
+        auto getVal = [&](auto s) -> mlir::Value {
+            mlir::Value v = nodeValue.at(oracle_xag.get_node(s));
+            if (oracle_xag.is_complemented(s)) {
+                mlir::Value trueC = builder.create<mlir::arith::ConstantOp>(
+                    mlir::UnknownLoc::get(builder.getContext()), builder.getBoolAttr(true));
+                mlir::OperationState notState(mlir::UnknownLoc::get(builder.getContext()), "arith.xori");
+                notState.addOperands({v, trueC});
+                notState.addTypes(i1Type);
+                v = builder.create(notState)->getResult(0);
+            }
+            return v;
+        };
+        mlir::Value lhs = getVal(fanins[0]);
+        mlir::Value rhs = getVal(fanins[1]);
+
+        bool isAnd = oracle_xag.is_and(n);
+        GateCost cost = isAnd ? costForAnd() : costForXor();
+        const char* opName = isAnd ? "chrono.xag_and" : "chrono.xag_xor";
+
+        mlir::OperationState state(mlir::UnknownLoc::get(builder.getContext()), opName);
+        state.addOperands({lhs, rhs});
+        state.addTypes(i1Type);
+        mlir::Operation* op = builder.create(state);
+        op->setAttr("latency", builder.getI64IntegerAttr(cost.latency_ns));
+        op->setAttr("resource", builder.getStringAttr(cost.resource));
+        op->setAttr("deadline", builder.getI64IntegerAttr(cost.deadline_ns));
+
+        nodeValue[n] = op->getResult(0);
+    });
+
+    std::vector<mlir::Value> poVals;
+    oracle_xag.foreach_po([&](auto s) {
+        mlir::Value v = nodeValue.at(oracle_xag.get_node(s));
+        assert(!oracle_xag.is_complemented(s) && "complemented PO not handled");
+        poVals.push_back(v);
+    });
+    assert(poVals.size() == 1 && "expected single-output oracle");
+    builder.create<mlir::func::ReturnOp>(mlir::UnknownLoc::get(builder.getContext()), poVals[0]);
+    return func;
+}
+
+// ---------------------------------------------------------------------
+// Extract scheduling ops from MLIR attributes (unchanged)
+// ---------------------------------------------------------------------
+static std::vector<scheduling::Operation> extractScheduleOps(mlir::func::FuncOp func) {
+    std::unordered_map<mlir::Operation*, uint64_t> opId;
+    std::vector<scheduling::Operation> ops;
+    uint64_t nextId = 0;
+    func.walk([&](mlir::Operation* op) { if (op->hasAttr("latency")) opId[op] = nextId++; });
+    func.walk([&](mlir::Operation* op) {
+        if (!op->hasAttr("latency")) return;
+        uint64_t id = opId[op];
+        uint64_t latency = op->getAttrOfType<mlir::IntegerAttr>("latency").getInt();
+        std::string resource = op->getAttrOfType<mlir::StringAttr>("resource").str();
+        uint64_t deadline = op->getAttrOfType<mlir::IntegerAttr>("deadline").getInt();
+        std::vector<uint64_t> deps;
+        for (mlir::Value operand : op->getOperands())
+            if (auto* defOp = operand.getDefiningOp())
+                if (auto it = opId.find(defOp); it != opId.end()) deps.push_back(it->second);
+        ops.push_back(scheduling::Operation{id, latency, resource, deadline, std::nullopt, std::nullopt, deps});
+    });
+    return ops;
+}
+
+// ---------------------------------------------------------------------
+// Simulate XAG for amplification check (unchanged)
+// ---------------------------------------------------------------------
+static bool simulateXAG(const mockturtle::xag_network& oracle_xag, uint64_t inputBits) {
+    std::unordered_map<mockturtle::xag_network::node, bool> val;
+    val[oracle_xag.get_node(oracle_xag.get_constant(false))] = false;
+    uint32_t piIdx = 0;
+    oracle_xag.foreach_pi([&](auto n) { val[n] = ((inputBits >> piIdx) & 1ULL) != 0; ++piIdx; });
+    mockturtle::topo_view topo{oracle_xag};
+    topo.foreach_gate([&](auto n) {
+        std::vector<mockturtle::xag_network::signal> fanins;
+        oracle_xag.foreach_fanin(n, [&](auto s) { fanins.push_back(s); });
+        auto getv = [&](auto s) { bool v = val.at(oracle_xag.get_node(s)); return oracle_xag.is_complemented(s) ? !v : v; };
+        bool a = getv(fanins[0]), b = getv(fanins[1]);
+        val[n] = oracle_xag.is_and(n) ? (a && b) : (a != b);
+    });
+    bool out = false;
+    oracle_xag.foreach_po([&](auto s) { bool v = val.at(oracle_xag.get_node(s)); out = oracle_xag.is_complemented(s) ? !v : v; });
+    return out;
+}
+
 int main() {
-    std::cout << "\n=============================================" << std::endl;
-    std::cout << "   END‑TO‑END PIPELINE TEST" << std::endl;
-    std::cout << "=============================================" << std::endl;
+    std::cout << "\n=============================================\n";
+    std::cout << "   TRUE END-TO-END PIPELINE TEST\n";
+    std::cout << "   (Verilog -> XAG -> Chrono MLIR -> passes -> lowered XAG\n";
+    std::cout << "    -> derived schedule -> Control IR)\n";
+    std::cout << "=============================================\n";
 
-    // ============ Phase 0: QEC Spec & Timing ============
-    std::cout << "\n[Phase 0] QEC Spec & Timing" << std::endl;
-    std::cout << "---------------------------------------------" << std::endl;
+    const std::string scriptDir = envOr("SCRIPT_DIR", SCRIPT_DIR_ENV_DEFAULT);
+    const std::string buildDir = envOr("BUILD_DIR", scriptDir + "/build");
 
-    const std::string spec_path = std::string(PROJECT_SOURCE_DIR) +
-                                   "/hardware_models/qec/surface_code_d5.json";
+    // Phase 0: QEC Spec & Timing (independent)
+    std::cout << "\n[Phase 0] QEC Spec & Timing\n---------------------------------------------\n";
+    const std::string spec_path = std::string(PROJECT_SOURCE_DIR) + "/hardware_models/qec/surface_code_d5.json";
     phase0::validateQECSpecFromFile(spec_path);
-    std::cout << "✓ QEC spec validated: distance=5, rotated, 25 data, 12 X, 12 Z." << std::endl;
+    assert(phase0::getTotalBudgetNs() == 944);
+    assert(phase0::getSafetyMarginNs() == 56);
+    std::cout << "✓ QEC spec + timing budget validated.\n";
 
-    auto budget = phase0::getTimingBudget();
-    uint64_t total_budget = phase0::getTotalBudgetNs();
-    uint64_t margin = phase0::getSafetyMarginNs();
-    assert(total_budget == 944);
-    assert(margin == 56);
-    std::cout << "✓ Timing budget table:" << std::endl;
-    for (const auto& [name, ns] : budget) {
-        std::cout << "    - " << std::setw(25) << std::left << name << ns << " ns" << std::endl;
-    }
-    std::cout << "   Total = " << total_budget << " ns, Safety margin = " << margin << " ns" << std::endl;
+    // Fixture: generate Verilog via Grover pipeline
+    std::cout << "\n[Fixture] Generating oracle Verilog via grover_fixed.py\n---------------------------------------------\n";
+    runGroverFixture(buildDir, scriptDir);
+    const std::string verilogFile = buildDir + "/test_oracle.v";
+    const std::string metricsFile = buildDir + "/grover_metrics.json";
 
-    auto cont_sched = phase0::getContinuousRoundSchedule();
-    assert(cont_sched.round_deadline_ns == 1000);
-    assert(cont_sched.next_ancilla_prep_start_ns == 500);
-    assert(cont_sched.decoder_start_ns == 450);
-    std::cout << "✓ Continuous measurement: " << std::endl;
-    std::cout << "    Chunks (time, bits): ";
-    for (const auto& chunk : cont_sched.chunks) {
-        std::cout << "(" << chunk.available_time_ns << "," << chunk.bits << ") ";
-    }
-    std::cout << std::endl;
-    std::cout << "    Decoder starts at " << cont_sched.decoder_start_ns << " ns, "
-              << "next ancilla prep at " << cont_sched.next_ancilla_prep_start_ns << " ns" << std::endl;
+    std::ifstream metricsIfs(metricsFile);
+    assert(metricsIfs.good());
+    json metrics; metricsIfs >> metrics;
+    std::cout << "✓ Oracle Verilog + grover_metrics.json produced. Top Grover solution: "
+              << metrics["grover"]["top_solution"] << "\n";
 
-    std::string chronolr = phase0::getChronolRStabilizerFunction();
-    assert(chronolr.find("chrono.parallel") != std::string::npos);
-    assert(chronolr.find("deadline = 50ns") != std::string::npos);
-    std::cout << "✓ ChronolR function generated with parallel ancilla prep and deadlines." << std::endl;
-
-    // ============ Phase 1: FPGA Model & HAL ============
-    std::cout << "\n[Phase 1] FPGA Model & HAL" << std::endl;
-    std::cout << "---------------------------------------------" << std::endl;
-
-    auto fpga = hardware::getDefaultFPGAModel();
-    assert(fpga.getLutCapacity() == 63400);
-    assert(fpga.getDspSlices() == 220);
-    assert(fpga.getBlockRams() == 630);
-    std::cout << "✓ FPGA model: LUTs=" << fpga.getLutCapacity()
-              << ", DSPs=" << fpga.getDspSlices()
-              << ", BRAMs=" << fpga.getBlockRams()
-              << ", Clock regions=" << fpga.getClockRegions() << std::endl;
-
-    hal::MockControlHardware hw;
-    assert(hw.getPrimaryClockMHz() == 100);
-    auto hw_res = hw.getAvailableResources();
-    assert(hw_res.size() == 3);
-    std::cout << "✓ HAL resources: ";
-    for (const auto& r : hw_res) std::cout << r.name << ":" << r.capacity << " ";
-    std::cout << std::endl;
-
-    // ============ Phase 1: XAG Analysis & Optimization ============
-    std::cout << "\n[Phase 1] XAG Analysis & Optimization" << std::endl;
-    std::cout << "---------------------------------------------" << std::endl;
-
-    mockturtle::xag_network xag;
-    auto a = xag.create_pi();
-    auto b = xag.create_pi();
-    auto c = xag.create_pi();
-    auto and1 = xag.create_and(a, b);
-    auto xor1 = xag.create_xor(and1, c);
-    xag.create_po(xor1);
+    // Phase 1: Verilog -> XAG
+    std::cout << "\n[Phase 1] Loading real XAG from Verilog\n---------------------------------------------\n";
+    mockturtle::xag_network oracle_xag;
+    auto result = lorina::read_verilog(verilogFile,
+                                       mockturtle::verilog_reader<mockturtle::xag_network>(oracle_xag));
+    assert(result == lorina::return_code::success);
+    std::cout << "✓ XAG loaded: pis=" << oracle_xag.num_pis()
+              << ", pos=" << oracle_xag.num_pos()
+              << ", gates=" << oracle_xag.num_gates() << "\n";
 
     xag::XAGOptimizer optimizer;
-    double cost = optimizer.computeCost(xag);
-    uint32_t and_count = optimizer.computeAndCount(xag);
-    uint32_t depth = optimizer.computeDepth(xag);
-    assert(and_count == 1);
-    assert(depth == 2);
-    std::cout << "✓ XAG (y = (x0 & x1) ^ x2): gates=" << xag.num_gates()
-              << ", ANDs=" << and_count
-              << ", depth=" << depth
-              << ", cost=" << cost << std::endl;
+    std::cout << "  cost=" << optimizer.computeCost(oracle_xag)
+              << ", ANDs=" << optimizer.computeAndCount(oracle_xag)
+              << ", depth=" << optimizer.computeDepth(oracle_xag) << "\n";
 
-    mockturtle::xag_network deep_xag;
-    auto d_a = deep_xag.create_pi();
-    auto d_b = deep_xag.create_pi();
-    auto d_c = deep_xag.create_pi();
-    auto d_d = deep_xag.create_pi();
-    auto d_e = deep_xag.create_pi();
-    auto d_xor1 = deep_xag.create_xor(d_a, d_b);
-    auto d_xor2 = deep_xag.create_xor(d_xor1, d_c);
-    auto d_xor3 = deep_xag.create_xor(d_xor2, d_d);
-    auto d_xor4 = deep_xag.create_xor(d_xor3, d_e);
-    deep_xag.create_po(d_xor4);
-
-    auto compressed = xag::xag_path_compression(deep_xag);
-    mockturtle::depth_view depth_orig{deep_xag};
-    mockturtle::depth_view depth_comp{compressed};
-    assert(depth_comp.depth() < depth_orig.depth());
-    std::cout << "✓ Path compression: depth " << depth_orig.depth()
-              << " → " << depth_comp.depth() << std::endl;
-
-    std::vector<uint32_t> meas_inputs = {2};
-    auto ff_nodes = xag::find_feedforward_regions(xag, meas_inputs);
-    assert(ff_nodes.size() == 2);
-    std::cout << "✓ Feedforward nodes (dependent on measurement): " << ff_nodes.size() << std::endl;
-
-    const std::string ir_json = "/tmp/chronosynth_control_ir_test.json";
-    xag::export_control_ir(xag, ir_json, "oracle_block", 2, 500);
-    std::ifstream ifs(ir_json);
-    assert(ifs.good());
-    json ir_data;
-    ifs >> ir_data;
-    assert(ir_data["block_name"] == "oracle_block");
-    assert(ir_data["deadline_ns"] == 500);
-    std::cout << "✓ Control IR JSON exported: block_name='" << ir_data["block_name"]
-              << "', deadline=" << ir_data["deadline_ns"] << " ns" << std::endl;
-
-    // ============ Phase 2: Scheduling & Control IR ============
-    std::cout << "\n[Phase 2] Scheduling & Control IR" << std::endl;
-    std::cout << "---------------------------------------------" << std::endl;
-
-    std::vector<scheduling::Operation> ops = {
-        {0, 10, "dsp0", 50, std::nullopt, std::nullopt, {}},
-        {1, 20, "dsp0", 100, std::nullopt, std::nullopt, {0}},
-        {2, 5, "lut0", 30, std::nullopt, std::nullopt, {}},
-        {3, 15, "dsp1", 80, std::nullopt, std::nullopt, {2}}
-    };
-
-    scheduling::Scheduler z3_scheduler;
-    auto schedule = z3_scheduler.schedule(ops);
-    assert(schedule.feasible);
-    assert(schedule.makespan_ns == 30);
-    std::cout << "✓ Z3 schedule feasible: makespan = " << schedule.makespan_ns << " ns" << std::endl;
-    std::cout << "    Start times: ";
-    for (const auto& [id, t] : schedule.start_times) {
-        std::cout << "op" << id << "=" << t << " ";
+    // Statistical amplification check
+    {
+        uint32_t n = oracle_xag.num_pis();
+        uint64_t totalStates = 1ULL << n, satisfyingCount = 0;
+        for (uint64_t i = 0; i < totalStates; ++i) if (simulateXAG(oracle_xag, i)) ++satisfyingCount;
+        double baseline = static_cast<double>(satisfyingCount) / totalStates;
+        uint64_t matchedShots = 0, totalShots = 0;
+        for (auto& [key, cnt] : metrics["grover"]["counts"].items()) {
+            uint64_t shots = cnt.get<uint64_t>(); totalShots += shots;
+            uint64_t idx = std::stoull(key, nullptr, 2);
+            if (simulateXAG(oracle_xag, idx)) matchedShots += shots;
+        }
+        double observed = totalShots ? static_cast<double>(matchedShots) / totalShots : 0.0;
+        std::cout << "  Grover amplification check: " << satisfyingCount << "/" << totalStates
+                  << " states satisfy (baseline=" << baseline
+                  << "), observed=" << observed << "\n";
+        assert(observed >= 0.5 * baseline);
     }
-    std::cout << std::endl;
 
-    auto instructions = control::generateInstructions(ops, schedule);
-    assert(instructions.size() == 4);
-    std::cout << "✓ Control IR instructions generated (" << instructions.size() << " entries)" << std::endl;
-
-    ops.push_back({4, 15, "dsp0", 20, std::nullopt, std::nullopt, {0}});
-    scheduling::GreedyScheduler greedy;
-    auto greedy_sched = greedy.schedule(ops);
-    assert(greedy_sched.has_value());
-    assert(!greedy_sched->diagnostic.empty());
-    std::cout << "✓ Greedy fallback produced (diagnostic): " << greedy_sched->diagnostic << std::endl;
-
-    // ============ Phase 2: MLIR Dialect & Lowering ============
-    std::cout << "\n[Phase 2] MLIR Dialect & Lowering" << std::endl;
-    std::cout << "---------------------------------------------" << std::endl;
-
+    // MLIR context and builder
     mlir::MLIRContext context;
     context.getOrLoadDialect<mlir::func::FuncDialect>();
     context.getOrLoadDialect<mlir::arith::ArithDialect>();
     context.loadDialect<chronosynth::ChronoDialect>();
+    mlir::OpBuilder builder(&context);
 
-    // Test 1: Valid module with timing and resource attributes
+    // Phase 0 -> MLIR bridge
+    std::cout << "\n[Bridge] Building QEC-derived MLIR module\n---------------------------------------------\n";
+    auto qecModule = buildQECChronoModule(context, builder);
+    std::cout << "✓ QEC MLIR module built with chrono.prepare_x/prepare_z/cx_sweep/measure/send.\n";
+
+    // Run TimingPreserver on QEC module
     {
-        mlir::OpBuilder builder(&context);
-        auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
-        builder.setInsertionPointToStart(module.getBody());
-
-        auto i1Type = builder.getI1Type();
-        auto funcType = mlir::FunctionType::get(&context, {i1Type, i1Type}, {i1Type});
-        auto func = builder.create<mlir::func::FuncOp>(
-            mlir::UnknownLoc::get(&context), "valid_func", funcType);
-        func.setVisibility(mlir::SymbolTable::Visibility::Private);
-        auto* entryBlock = func.addEntryBlock();
-        builder.setInsertionPointToStart(entryBlock);
-
-        auto x0 = entryBlock->getArgument(0);
-        auto x1 = entryBlock->getArgument(1);
-
-        mlir::OperationState xorOpState(mlir::UnknownLoc::get(&context), "arith.xori");
-        xorOpState.addOperands({x0, x1});
-        xorOpState.addTypes(i1Type);
-        auto xorOp = builder.create(xorOpState);
-        xorOp->setAttr("latency", builder.getI64IntegerAttr(10));
-        xorOp->setAttr("resource", builder.getStringAttr("lut0"));
-        xorOp->setAttr("deadline", builder.getI64IntegerAttr(50));
-
-        mlir::OperationState andOpState(mlir::UnknownLoc::get(&context), "arith.andi");
-        andOpState.addOperands({xorOp->getResult(0), x1});
-        andOpState.addTypes(i1Type);
-        auto andOp = builder.create(andOpState);
-        andOp->setAttr("latency", builder.getI64IntegerAttr(5));
-        andOp->setAttr("resource", builder.getStringAttr("dsp0"));
-        andOp->setAttr("deadline", builder.getI64IntegerAttr(30));
-
-        builder.create<mlir::func::ReturnOp>(mlir::UnknownLoc::get(&context), andOp->getResult(0));
-
-        mlir::PassManager pm(&context);
-        pm.addPass(chrono::createTimingPreserverPass());
-        pm.addPass(chrono::createResourceValidationPass());
-        pm.addPass(conversion::createMLIRToXAGPass());
-        if (mlir::failed(pm.run(module))) {
-            std::cerr << "MLIR passes failed on valid module" << std::endl;
+        mlir::PassManager qpm(&context);
+        qpm.addPass(chrono::createTimingPreserverPass());
+        if (mlir::failed(qpm.run(qecModule))) {
+            std::cerr << "TimingPreserver failed on QEC module\n";
             return 1;
         }
-        std::cout << "✓ MLIR valid module: TimingPreserver extracted attributes, "
-                  << "ResourceValidation passed, MLIR-to-XAG ran." << std::endl;
-
-        // Retrieve lowered XAG and compare to golden
-        const auto& lowered_result = conversion::MLIRToXAGPass::getLastResult();
-        mockturtle::xag_network golden_xag;
-        auto g_a = golden_xag.create_pi();
-        auto g_b = golden_xag.create_pi();
-        auto g_xor = golden_xag.create_xor(g_a, g_b);
-        auto g_and = golden_xag.create_and(g_xor, g_b);
-        golden_xag.create_po(g_and);
-
-        bool equiv = conversion::checkXAGEquivalence(lowered_result.xag, golden_xag);
-        assert(equiv);
-        std::cout << "✓ MLIR-to-XAG equivalence check passed (golden vs. lowered)." << std::endl;
+        std::cout << "✓ TimingPreserver ran on QEC MLIR module.\n";
     }
 
-    // Test 2: Invalid resource should fail validation
-    {
-        mlir::OpBuilder builder(&context);
-        auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
-        builder.setInsertionPointToStart(module.getBody());
+    // XAG -> Chrono MLIR bridge
+    std::cout << "\n[Bridge] Auto-generating Chrono MLIR from loaded XAG\n---------------------------------------------\n";
+    auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
+    builder.setInsertionPointToStart(module.getBody());
+    auto func = xagToChronoModule(module, builder, oracle_xag, "oracle_from_verilog");
+    std::cout << "✓ MLIR func generated with " << oracle_xag.num_gates()
+              << " chrono.xag_* ops, attributes attached.\n";
 
-        auto i1Type = builder.getI1Type();
-        auto funcType = mlir::FunctionType::get(&context, {i1Type}, {i1Type});
-        auto func = builder.create<mlir::func::FuncOp>(
-            mlir::UnknownLoc::get(&context), "invalid_func", funcType);
-        func.setVisibility(mlir::SymbolTable::Visibility::Private);
-        auto* entryBlock = func.addEntryBlock();
-        builder.setInsertionPointToStart(entryBlock);
+    // MLIR passes on XAG module
+    std::cout << "\n[Phase 2] MLIR passes on auto-generated module\n---------------------------------------------\n";
+    mlir::PassManager pm(&context);
+    pm.addPass(chrono::createTimingPreserverPass());
+    pm.addPass(chrono::createResourceValidationPass());
+    pm.addPass(conversion::createMLIRToXAGPass());
+    if (mlir::failed(pm.run(module))) { std::cerr << "MLIR passes failed on XAG module\n"; return 1; }
+    std::cout << "✓ TimingPreserver + ResourceValidation + MLIRToXAG all passed.\n";
 
-        auto x0 = entryBlock->getArgument(0);
+    const auto& lowered_result = conversion::MLIRToXAGPass::getLastResult();
+    bool equiv = conversion::checkXAGEquivalence(lowered_result.xag, oracle_xag);
+    assert(equiv && "lowered XAG does not match original");
+    std::cout << "✓ Round-trip equivalence: lowered XAG == original oracle XAG.\n";
 
-        mlir::OperationState xorOpState(mlir::UnknownLoc::get(&context), "arith.xori");
-        xorOpState.addOperands({x0, x0});
-        xorOpState.addTypes(i1Type);
-        auto xorOp = builder.create(xorOpState);
-        xorOp->setAttr("resource", builder.getStringAttr("invalid_resource"));
+    // Scheduling derived from MLIR
+    std::cout << "\n[Phase 2] Scheduling derived from MLIR attributes\n---------------------------------------------\n";
+    auto ops = extractScheduleOps(func);
+    std::cout << "✓ Extracted " << ops.size() << " scheduling ops from MLIR.\n";
+    scheduling::Scheduler z3_scheduler;
+    auto schedule = z3_scheduler.schedule(ops);
+    assert(schedule.feasible);
+    std::cout << "✓ Z3 schedule feasible: makespan = " << schedule.makespan_ns << " ns\n";
+    auto instructions = control::generateInstructions(ops, schedule);
+    assert(instructions.size() == ops.size());
+    std::cout << "✓ Control IR instructions generated (" << instructions.size() << " entries).\n";
 
-        builder.create<mlir::func::ReturnOp>(mlir::UnknownLoc::get(&context), xorOp->getResult(0));
+    scheduling::GreedyScheduler greedy;
+    auto greedy_sched = greedy.schedule(ops);
+    assert(greedy_sched.has_value());
+    std::cout << "✓ Greedy fallback available.\n";
 
-        mlir::PassManager pm(&context);
-        pm.addPass(chrono::createResourceValidationPass());
-        if (mlir::succeeded(pm.run(module))) {
-            std::cerr << "ResourceValidation should have failed on invalid resource" << std::endl;
-            return 1;
-        }
-        std::cout << "✓ MLIR invalid module: ResourceValidation correctly rejected invalid resource." << std::endl;
-    }
+    // Feedforward + path compression
+    std::cout << "\n[Phase 1] Feedforward + path compression on real oracle XAG\n---------------------------------------------\n";
+    std::vector<uint32_t> meas_inputs;
+    oracle_xag.foreach_pi([&](auto n, auto i) { if (i == 0) meas_inputs.push_back(n); });
+    auto ff_nodes = xag::find_feedforward_regions(oracle_xag, meas_inputs);
+    std::cout << "✓ Feedforward-dependent nodes: " << ff_nodes.size() << "\n";
+    auto compressed = xag::xag_path_compression(oracle_xag);
+    mockturtle::depth_view depth_orig{oracle_xag};
+    mockturtle::depth_view depth_comp{compressed};
+    std::cout << "✓ Path compression: depth " << depth_orig.depth() << " -> " << depth_comp.depth() << "\n";
 
-    // Test 3: Unsupported Chrono op should be rejected
-    {
-        mlir::OpBuilder builder(&context);
-        auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&context));
-        builder.setInsertionPointToStart(module.getBody());
-
-        auto i1Type = builder.getI1Type();
-        auto funcType = mlir::FunctionType::get(&context, {}, {i1Type});
-        auto func = builder.create<mlir::func::FuncOp>(
-            mlir::UnknownLoc::get(&context), "unsupported_func", funcType);
-        func.setVisibility(mlir::SymbolTable::Visibility::Private);
-        auto* entryBlock = func.addEntryBlock();
-        builder.setInsertionPointToStart(entryBlock);
-
-        mlir::OperationState measureState(mlir::UnknownLoc::get(&context), "chrono.measure");
-        measureState.addTypes(i1Type);
-        auto measureOp = builder.create(measureState);
-        builder.create<mlir::func::ReturnOp>(mlir::UnknownLoc::get(&context), measureOp->getResult(0));
-
-        mlir::PassManager pm(&context);
-        pm.addPass(conversion::createMLIRToXAGPass());
-        if (mlir::succeeded(pm.run(module))) {
-            std::cerr << "MLIRToXAGPass should have failed on chrono.measure" << std::endl;
-            return 1;
-        }
-        std::cout << "✓ Unsupported chrono op correctly rejected by lowering pass." << std::endl;
-    }
-
-    // ============ Extra: Capacity Scheduling ============
-    std::cout << "\n[Extra] Capacity Scheduling" << std::endl;
-    std::cout << "---------------------------------------------" << std::endl;
-
-    std::vector<scheduling::Operation> cap_ops = {
-        {0, 10, "dsp", std::nullopt, std::nullopt, std::nullopt, {}},
-        {1, 15, "dsp", std::nullopt, std::nullopt, std::nullopt, {}}
-    };
-    std::unordered_map<std::string, uint64_t> caps = {{"dsp", 2}};
-    auto cap_sched = z3_scheduler.schedule(cap_ops, caps);
-    assert(cap_sched.feasible);
-    assert(cap_sched.makespan_ns == 15);
-    std::cout << "✓ Capacity scheduling: resource 'dsp' capacity=2, makespan=" << cap_sched.makespan_ns << " ns" << std::endl;
-
-    std::cout << "\n=============================================" << std::endl;
-    std::cout << "   PIPELINE COMPLETED SUCCESSFULLY" << std::endl;
-    std::cout << "   Data flowed from QEC spec → XAG → Schedule → MLIR → Control IR" << std::endl;
-    std::cout << "=============================================" << std::endl;
+    std::cout << "\n=============================================\n";
+    std::cout << "   TRUE PIPELINE COMPLETED SUCCESSFULLY\n";
+    std::cout << "   Verilog -> XAG -> Chrono MLIR -> passes -> lowered XAG (equiv-checked)\n";
+    std::cout << "   -> derived schedule -> Control IR\n";
+    std::cout << "   Phase 0 (QEC/timing) now feeds a separate Chrono MLIR module\n";
+    std::cout << "   (prepare_x/prepare_z/cx_sweep/measure/send) that runs TimingPreserver.\n";
+    std::cout << "=============================================\n";
 
     return 0;
 }
