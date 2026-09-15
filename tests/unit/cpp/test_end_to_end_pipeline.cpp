@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <optional>
 #include <cstdlib>
+#include <stdexcept>
 #include <nlohmann/json.hpp>
 
 // Phase 0
@@ -237,14 +238,18 @@ static std::vector<scheduling::Operation> extractScheduleOpsFromModule(mlir::Mod
         std::string resource = op->getAttrOfType<mlir::StringAttr>("resource").str();
         uint64_t deadline = op->getAttrOfType<mlir::IntegerAttr>("deadline").getInt();
 
-        // Determine opcode based on operation name
-        std::string opcode = "DIGITAL"; // default
+        // Determine opcode based on operation name. Fail loudly on unknown
+        // ops -- a silent DIGITAL default would let new Chrono ops mis-lower
+        // without any indication.
+        std::string opcode;
         llvm::StringRef name = op->getName().getStringRef();
         if (name == "chrono.prepare_x" || name == "chrono.prepare_z") opcode = "PULSE";
         else if (name == "chrono.cx_sweep") opcode = "DIGITAL";
         else if (name == "chrono.measure") opcode = "MEASURE";
         else if (name == "chrono.send") opcode = "FEEDBACK";
         else if (name == "chrono.xag_xor" || name == "chrono.xag_and") opcode = "DIGITAL";
+        else throw std::runtime_error(
+            "extractScheduleOpsFromModule: unsupported Chrono op '" + name.str() + "'");
 
         std::vector<uint64_t> deps;
         for (mlir::Value operand : op->getOperands())
@@ -378,6 +383,20 @@ int main() {
         auto qec_instr = control::generateInstructions(qecOps, qec_schedule);
         assert(qec_instr.size() == qecOps.size() && "QEC instruction count mismatch");
         std::cout << "✓ Control IR instructions generated for QEC ops (" << qec_instr.size() << " entries).\n";
+
+        // Serialize to JSON + binary, inserting WAIT ops for scheduling gaps.
+        auto qec_instr_waits = control::insertWaitInstructions(qec_instr, 5);
+        control::ControlIRMetadata qec_meta;
+        qec_meta.target = "qec_round";
+        qec_meta.round_deadline_ns = 1000;
+        control::writeControlIRJson(qec_instr_waits, "/tmp/qec_control_ir.json", qec_meta);
+        control::writeControlIRBinary(qec_instr_waits, "/tmp/qec_control_ir.bin", qec_meta);
+        std::cout << "✓ QEC Control IR artifacts written to /tmp/qec_control_ir.{json,bin} ("
+                  << qec_instr_waits.size() << " instructions after WAIT insertion).\n";
+        assert(control::readControlIRJson("/tmp/qec_control_ir.json").size()
+               == qec_instr_waits.size());
+        assert(control::readControlIRBinary("/tmp/qec_control_ir.bin").size()
+               == qec_instr_waits.size());
     }
 
     // XAG -> MLIR bridge
@@ -415,6 +434,19 @@ int main() {
         auto instructions = control::generateInstructions(ops, schedule);
         assert(instructions.size() == ops.size());
         std::cout << "✓ Control IR instructions generated (" << instructions.size() << " entries).\n";
+
+        auto instr_waits = control::insertWaitInstructions(instructions, 5);
+        control::ControlIRMetadata xag_meta;
+        xag_meta.target = "xag_oracle";
+        xag_meta.round_deadline_ns = 1000;
+        control::writeControlIRJson(instr_waits, "/tmp/xag_control_ir.json", xag_meta);
+        control::writeControlIRBinary(instr_waits, "/tmp/xag_control_ir.bin", xag_meta);
+        std::cout << "✓ XAG Control IR artifacts written to /tmp/xag_control_ir.{json,bin} ("
+                  << instr_waits.size() << " instructions after WAIT insertion).\n";
+        assert(control::readControlIRJson("/tmp/xag_control_ir.json").size()
+               == instr_waits.size());
+        assert(control::readControlIRBinary("/tmp/xag_control_ir.bin").size()
+               == instr_waits.size());
 
         scheduling::GreedyScheduler greedy;
         auto greedy_sched = greedy.schedule(ops);
