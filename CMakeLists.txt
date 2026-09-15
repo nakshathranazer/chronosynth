@@ -476,3 +476,26 @@ target_link_libraries(test_physical_scheduler PRIVATE
     ${Z3_LIBRARIES}
 )
 add_test(NAME test_physical_scheduler COMMAND test_physical_scheduler)
+
+# ---------- Task 32: advanced RTL generator ----------
+add_library(chronosynth_rtl STATIC
+    src/rtl/rtl_generator.cpp
+)
+target_include_directories(chronosynth_rtl PUBLIC include)
+target_link_libraries(chronosynth_rtl PUBLIC
+    chronosynth_hazard_detector
+    chronosynth_scheduler
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_rtl_generator
+    tests/unit/cpp/rtl/test_rtl_generator.cpp
+)
+target_include_directories(test_rtl_generator PRIVATE include)
+target_link_libraries(test_rtl_generator PRIVATE
+    chronosynth_rtl
+    chronosynth_hazard_detector
+    chronosynth_scheduler
+    ${Z3_LIBRARIES}
+)
+add_test(NAME test_rtl_generator COMMAND test_rtl_generator)
