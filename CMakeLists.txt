@@ -387,3 +387,27 @@ add_executable(test_union_find_types tests/unit/cpp/decoder/test_union_find_type
 target_include_directories(test_union_find_types PRIVATE include)
 target_link_libraries(test_union_find_types PRIVATE chronosynth_decoder_types)
 add_test(NAME test_union_find_types COMMAND test_union_find_types)
+
+# ---------- Task 28: bounded union-find + decoder-choice documentation ----------
+add_library(chronosynth_decoder_doc STATIC
+    src/decoder/bounded_union_find.cpp
+    src/decoder/decoder_choice_doc.cpp
+)
+target_include_directories(chronosynth_decoder_doc PUBLIC include)
+target_link_libraries(chronosynth_decoder_doc PUBLIC
+    chronosynth_decoder_types
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_bounded_union_find tests/unit/cpp/decoder/test_bounded_union_find.cpp)
+target_include_directories(test_bounded_union_find PRIVATE include)
+target_link_libraries(test_bounded_union_find PRIVATE chronosynth_decoder_doc)
+add_test(NAME test_bounded_union_find COMMAND test_bounded_union_find)
+
+add_executable(test_decoder_choice_doc tests/unit/cpp/decoder/test_decoder_choice_doc.cpp)
+target_include_directories(test_decoder_choice_doc PRIVATE include)
+target_link_libraries(test_decoder_choice_doc PRIVATE
+    chronosynth_decoder_doc
+    chronosynth_decoder_pipeline
+)
+add_test(NAME test_decoder_choice_doc COMMAND test_decoder_choice_doc)
