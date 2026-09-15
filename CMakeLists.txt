@@ -411,3 +411,24 @@ target_link_libraries(test_decoder_choice_doc PRIVATE
     chronosynth_decoder_pipeline
 )
 add_test(NAME test_decoder_choice_doc COMMAND test_decoder_choice_doc)
+
+# ---------- Task 29: pipeline extractor with Leiserson-Saxe retiming ----------
+add_library(chronosynth_pipeline_extractor STATIC
+    src/control/pipeline_extractor.cpp
+)
+target_include_directories(chronosynth_pipeline_extractor PUBLIC include)
+target_link_libraries(chronosynth_pipeline_extractor PUBLIC
+    chronosynth_scheduler
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_pipeline_extractor
+    tests/unit/cpp/control/test_pipeline_extractor.cpp
+)
+target_include_directories(test_pipeline_extractor PRIVATE include)
+target_link_libraries(test_pipeline_extractor PRIVATE
+    chronosynth_pipeline_extractor
+    chronosynth_scheduler
+    ${Z3_LIBRARIES}
+)
+add_test(NAME test_pipeline_extractor COMMAND test_pipeline_extractor)
