@@ -18,7 +18,13 @@ struct Operation {
     std::optional<std::string> memory_port;
     std::vector<uint64_t> predecessors;
     std::string opcode = "DIGITAL";
-    uint64_t payload = 0;                 // NEW: generic 64-bit payload
+    uint64_t payload = 0;
+
+    // ---- Task 30 additions (default-initialised; existing aggregates
+    //      that only name the first 8 fields still compile) ----
+    std::vector<std::string> reads;         // register / memory locations read
+    std::vector<std::string> writes;        // register / memory locations written
+    bool                     is_control = false;  // branch / jump
 };
 
 struct Schedule {

@@ -432,3 +432,24 @@ target_link_libraries(test_pipeline_extractor PRIVATE
     ${Z3_LIBRARIES}
 )
 add_test(NAME test_pipeline_extractor COMMAND test_pipeline_extractor)
+
+# ---------- Task 30: pipeline hazard detector ----------
+add_library(chronosynth_hazard_detector STATIC
+    src/control/hazard_detector.cpp
+)
+target_include_directories(chronosynth_hazard_detector PUBLIC include)
+target_link_libraries(chronosynth_hazard_detector PUBLIC
+    chronosynth_scheduler
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_hazard_detector
+    tests/unit/cpp/control/test_hazard_detector.cpp
+)
+target_include_directories(test_hazard_detector PRIVATE include)
+target_link_libraries(test_hazard_detector PRIVATE
+    chronosynth_hazard_detector
+    chronosynth_scheduler
+    ${Z3_LIBRARIES}
+)
+add_test(NAME test_hazard_detector COMMAND test_hazard_detector)
