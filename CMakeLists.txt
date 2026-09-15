@@ -522,3 +522,42 @@ target_link_libraries(test_timing_closure PRIVATE
     ${Z3_LIBRARIES}
 )
 add_test(NAME test_timing_closure COMMAND test_timing_closure)
+
+# ---------- Task 34: formal verification (Yosys REQUIRED) ----------
+# Locate the Yosys binary at configure time.  If this fails, cmake aborts.
+# Override with:  cmake .. -DYOSYS_BINARY=/path/to/yosys
+if(NOT DEFINED YOSYS_BINARY OR YOSYS_BINARY STREQUAL "YOSYS_BINARY-NOTFOUND")
+    find_program(YOSYS_BINARY NAMES yosys)
+endif()
+if(NOT YOSYS_BINARY)
+    message(FATAL_ERROR
+        "Yosys is REQUIRED for Task 34 but was not found on PATH.\n"
+        "  * Install it (apt install yosys, or build from source), or\n"
+        "  * Re-run cmake with -DYOSYS_BINARY=/absolute/path/to/yosys")
+endif()
+message(STATUS "Task 34: using Yosys at ${YOSYS_BINARY}")
+
+add_library(chronosynth_verification STATIC
+    src/verification/formal_verification.cpp
+)
+target_include_directories(chronosynth_verification PUBLIC include)
+target_link_libraries(chronosynth_verification PUBLIC
+    chronosynth_scheduler
+    chronosynth_hazard_detector
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_formal_verification
+    tests/unit/cpp/verification/test_formal_verification.cpp
+)
+target_include_directories(test_formal_verification PRIVATE include)
+target_link_libraries(test_formal_verification PRIVATE
+    chronosynth_verification
+    chronosynth_scheduler
+    chronosynth_hazard_detector
+    ${Z3_LIBRARIES}
+)
+target_compile_definitions(test_formal_verification PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
+add_test(NAME test_formal_verification COMMAND test_formal_verification)
