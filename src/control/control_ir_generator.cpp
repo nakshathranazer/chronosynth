@@ -14,6 +14,7 @@ std::string opcodeToString(Opcode op) {
         case Opcode::MEASURE:  return "MEASURE";
         case Opcode::FEEDBACK: return "FEEDBACK";
         case Opcode::WAIT:     return "WAIT";
+        case Opcode::MERGE:    return "MERGE";
     }
     throw std::runtime_error("opcodeToString: unhandled Opcode enum value");
 }
@@ -24,6 +25,7 @@ Opcode stringToOpcode(const std::string& str) {
     if (str == "MEASURE")  return Opcode::MEASURE;
     if (str == "FEEDBACK") return Opcode::FEEDBACK;
     if (str == "WAIT")     return Opcode::WAIT;
+    if (str == "MERGE")    return Opcode::MERGE;
     throw std::invalid_argument("stringToOpcode: unknown opcode '" + str + "'");
 }
 
@@ -60,6 +62,9 @@ std::vector<Instruction> generateInstructions(
                 break;
             case Opcode::DIGITAL:
             case Opcode::WAIT:
+                inst.parameters = {};
+                break;
+            case Opcode::MERGE:
                 inst.parameters = {};
                 break;
         }

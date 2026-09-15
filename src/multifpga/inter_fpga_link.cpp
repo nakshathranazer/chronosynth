@@ -11,9 +11,7 @@ void InterFPGALink::step(bool src_valid, uint64_t payload, bool dst_ready) {
         sink_valid_ = false;
     }
 
-    // 2. Advance every in-flight transfer by one cycle; any that reach zero
-    //    move to the sink (there can only be one due to the capacity check
-    //    below, but the loop is written defensively for future pipelining).
+    // 2. Advance every in-flight transfer by one cycle.
     for (auto& t : in_flight_) {
         if (t.remaining > 0) --t.remaining;
     }
@@ -24,9 +22,12 @@ void InterFPGALink::step(bool src_valid, uint64_t payload, bool dst_ready) {
         metrics_.transfers_received++;
     }
 
-    // 3. Accept a new transfer only if the link has capacity.
-    const bool link_busy = !in_flight_.empty() || sink_valid_;
-    if (src_valid && dst_ready && !link_busy) {
+    // 3. Accept a new transfer only if the elastic buffer has room.
+    const uint32_t occupied = static_cast<uint32_t>(in_flight_.size())
+                            + (sink_valid_ ? 1u : 0u);
+    const bool has_room = occupied < capacity_;
+
+    if (src_valid && dst_ready && has_room) {
         in_flight_.push_back({payload, latency_cycles_});
         metrics_.transfers_sent++;
         accepted_this_cycle_ = true;
@@ -35,7 +36,9 @@ void InterFPGALink::step(bool src_valid, uint64_t payload, bool dst_ready) {
     // 4. Metrics.
     if (src_valid && !dst_ready) {
         metrics_.cycles_blocked_on_ready++;
-    } else if (!src_valid && !sink_valid_) {
+    } else if (src_valid && dst_ready && !has_room) {
+        metrics_.cycles_blocked_on_full++;
+    } else if (!src_valid && !sink_valid_ && in_flight_.empty()) {
         metrics_.cycles_idle++;
     }
 }

@@ -363,3 +363,15 @@ target_link_libraries(test_merge_protocol PRIVATE
     ${Z3_LIBRARIES}
 )
 add_test(NAME test_merge_protocol COMMAND test_merge_protocol)
+
+# ---------- Task 26: streaming decoder pipeline ----------
+add_library(chronosynth_decoder_pipeline STATIC
+    src/hardware/decoder_pipeline.cpp
+)
+target_include_directories(chronosynth_decoder_pipeline PUBLIC include)
+target_link_libraries(chronosynth_decoder_pipeline PUBLIC nlohmann_json::nlohmann_json)
+
+add_executable(test_decoder_pipeline tests/unit/cpp/hardware/test_decoder_pipeline.cpp)
+target_include_directories(test_decoder_pipeline PRIVATE include)
+target_link_libraries(test_decoder_pipeline PRIVATE chronosynth_decoder_pipeline chronosynth_scheduler)
+add_test(NAME test_decoder_pipeline COMMAND test_decoder_pipeline)

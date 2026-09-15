@@ -28,37 +28,35 @@ struct FPGA {
 struct InterFPGAConnection {
     FPGAId src;
     FPGAId dst;
-    std::string link_id;             // e.g. "link:ctrl->dec"
+    std::string link_id;
     std::shared_ptr<InterFPGALink> link;
 };
 
-// ---------------------------------------------------------------------
-// MultiFPGASystem: a registry of FPGAs and inter-FPGA links, with helpers
-// to translate transfers across a link into scheduling::Operation instances
-// so the existing Z3 scheduler can serialize them as a shared resource.
-// ---------------------------------------------------------------------
 class MultiFPGASystem {
 public:
-    MultiFPGASystem() = default;
+    explicit MultiFPGASystem(uint64_t clock_period_ns = 1)
+        : clock_period_ns_(clock_period_ns) {
+        if (clock_period_ns_ == 0)
+            throw std::invalid_argument("MultiFPGASystem: clock_period_ns must be > 0");
+    }
 
     void addFPGA(FPGAId id, const std::string& name);
 
-    // Registers a link; latency defaults to 10 cycles (Task 24 spec).
+    // latency_cycles is in *link* clock cycles; ns = cycles * clock_period_ns_.
     std::shared_ptr<InterFPGALink>
-    addLink(FPGAId src, FPGAId dst, uint32_t latency_cycles = 10);
+    addLink(FPGAId src, FPGAId dst, uint32_t latency_cycles = 10,
+            uint32_t capacity = 1);
 
-    // Canonical resource name for a link, e.g. "link:controller->decoder".
     static std::string linkResourceName(FPGAId src, FPGAId dst);
+    static std::string fpgaName(FPGAId id);
 
-    // Lookup; throws std::out_of_range if not found.
     std::shared_ptr<InterFPGALink> getLink(FPGAId src, FPGAId dst) const;
-
-    // Enumerate every registered link_id (used for diagnostics and tests).
     std::vector<std::string> allLinkIds() const;
 
-    // Convenience: build a scheduling::Operation that represents a transfer
-    // across the given link. The opcode is FEEDBACK because it corresponds
-    // to "send syndrome to decoder" in Control IR.
+    uint64_t clockPeriodNs() const { return clock_period_ns_; }
+
+    // Build a scheduling op for a link transfer. `payload` defaults to
+    // packSyndromePacket({syndrome_bits, (uint32_t)timestamp_ns}).
     scheduling::Operation makeTransferOp(
         uint64_t id,
         FPGAId src,
@@ -69,6 +67,7 @@ public:
         const std::vector<uint64_t>& predecessors = {}) const;
 
 private:
+    uint64_t clock_period_ns_;
     std::unordered_map<uint32_t, FPGA> fpgas_;
     std::unordered_map<std::string, InterFPGAConnection> links_;
 };

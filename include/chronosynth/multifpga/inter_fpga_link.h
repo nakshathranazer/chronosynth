@@ -9,14 +9,9 @@
 
 namespace chronosynth::multifpga {
 
-// ---------------------------------------------------------------------
-// 64-bit payload packing: syndrome bits (low 32) + timestamp (high 32).
-// For distance-5 surface code, only 24 syndrome bits are actually used;
-// the upper 8 bits of the syndrome field are reserved for future growth.
-// ---------------------------------------------------------------------
 struct SyndromePacket {
-    uint32_t syndrome_bits = 0;  // 24 used today for d=5
-    uint32_t timestamp_ns  = 0;  // 0 .. ~1us typical
+    uint32_t syndrome_bits = 0;
+    uint32_t timestamp_ns  = 0;
 };
 
 inline uint64_t packSyndromePacket(const SyndromePacket& p) {
@@ -31,47 +26,44 @@ inline SyndromePacket unpackSyndromePacket(uint64_t v) {
     return p;
 }
 
-// ---------------------------------------------------------------------
-// Link metrics (accumulated across ticks).
-// ---------------------------------------------------------------------
 struct LinkMetrics {
     uint64_t transfers_sent          = 0;
     uint64_t transfers_received      = 0;
-    uint64_t cycles_blocked_on_ready = 0;  // source had data, sink wasn't ready
-    uint64_t cycles_idle             = 0;  // link did nothing this cycle
+    uint64_t cycles_blocked_on_ready = 0;
+    uint64_t cycles_blocked_on_full  = 0;  // NEW: buffer full
+    uint64_t cycles_idle             = 0;
 };
 
-// ---------------------------------------------------------------------
-// Cycle-accurate model of a 64-bit valid/ready handshake link.
+// Cycle-accurate valid/ready handshake with an elastic buffer.
 //
-// Protocol: on each cycle, the source presents valid + payload; the sink
-// presents ready. If both are high and the link has capacity (no in-flight
-// transfer AND sink is not full), the payload is latched into the link's
-// in-flight queue with `latency_cycles` remaining. Each subsequent tick
-// decrements the counter; when it reaches zero, the payload is presented
-// at the sink. The sink clears on the cycle after a successful handshake.
-// ---------------------------------------------------------------------
+// Occupancy = in_flight_.size() + (sink_valid_ ? 1 : 0).
+// A new transfer is accepted only when occupancy < capacity_.
 class InterFPGALink {
 public:
-    explicit InterFPGALink(uint32_t latency_cycles = 10)
-        : latency_cycles_(latency_cycles) {
+    explicit InterFPGALink(uint32_t latency_cycles = 10,
+                           uint64_t clock_period_ns = 1,
+                           uint32_t capacity = 1)
+        : latency_cycles_(latency_cycles),
+          clock_period_ns_(clock_period_ns),
+          capacity_(capacity) {
         if (latency_cycles_ == 0)
             throw std::invalid_argument("InterFPGALink latency must be > 0");
+        if (clock_period_ns_ == 0)
+            throw std::invalid_argument("InterFPGALink clock_period_ns must be > 0");
+        if (capacity_ == 0)
+            throw std::invalid_argument("InterFPGALink capacity must be > 0");
     }
 
-    // Advance one clock cycle given the source/destination signals.
-    //   src_valid : source is presenting a payload this cycle
-    //   payload   : the 64-bit value presented by the source (ignored if !src_valid)
-    //   dst_ready : destination can accept a payload this cycle
     void step(bool src_valid, uint64_t payload, bool dst_ready);
 
-    // Observers (valid after step()).
-    bool sinkValid() const { return sink_valid_; }
-    uint64_t sinkPayload() const { return sink_payload_; }
-    bool acceptedThisCycle() const { return accepted_this_cycle_; }
+    bool     sinkValid()         const { return sink_valid_; }
+    uint64_t sinkPayload()       const { return sink_payload_; }
+    bool     acceptedThisCycle() const { return accepted_this_cycle_; }
 
-    // Config / introspection.
-    uint32_t latencyCycles() const { return latency_cycles_; }
+    uint32_t latencyCycles()     const { return latency_cycles_; }
+    uint64_t clockPeriodNs()     const { return clock_period_ns_; }
+    uint64_t latencyNs()         const { return latency_cycles_ * clock_period_ns_; }
+    uint32_t capacity()          const { return capacity_; }
     const LinkMetrics& metrics() const { return metrics_; }
     void resetMetrics() { metrics_ = LinkMetrics{}; }
 
@@ -82,6 +74,8 @@ private:
     };
 
     uint32_t latency_cycles_;
+    uint64_t clock_period_ns_;
+    uint32_t capacity_;
     std::deque<InFlight> in_flight_;
     bool     sink_valid_  = false;
     uint64_t sink_payload_ = 0;

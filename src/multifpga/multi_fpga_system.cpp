@@ -7,24 +7,26 @@ void MultiFPGASystem::addFPGA(FPGAId id, const std::string& name) {
     fpgas_[static_cast<uint32_t>(id)] = FPGA{id, name};
 }
 
+std::string MultiFPGASystem::fpgaName(FPGAId id) {
+    switch (id) {
+        case FPGAId::Controller: return "controller";
+        case FPGAId::Decoder:    return "decoder";
+        case FPGAId::Extra0:     return "extra0";
+        case FPGAId::Extra1:     return "extra1";
+        case FPGAId::Extra2:     return "extra2";
+        case FPGAId::Extra3:     return "extra3";
+    }
+    return "unknown";
+}
+
 std::string MultiFPGASystem::linkResourceName(FPGAId src, FPGAId dst) {
-    auto toStr = [](FPGAId id) -> std::string {
-        switch (id) {
-            case FPGAId::Controller: return "controller";
-            case FPGAId::Decoder:    return "decoder";
-            case FPGAId::Extra0:     return "extra0";
-            case FPGAId::Extra1:     return "extra1";
-            case FPGAId::Extra2:     return "extra2";
-            case FPGAId::Extra3:     return "extra3";
-        }
-        return "unknown";
-    };
-    return "link:" + toStr(src) + "->" + toStr(dst);
+    return "link:" + fpgaName(src) + "->" + fpgaName(dst);
 }
 
 std::shared_ptr<InterFPGALink>
-MultiFPGASystem::addLink(FPGAId src, FPGAId dst, uint32_t latency_cycles) {
-    auto link = std::make_shared<InterFPGALink>(latency_cycles);
+MultiFPGASystem::addLink(FPGAId src, FPGAId dst, uint32_t latency_cycles,
+                         uint32_t capacity) {
+    auto link = std::make_shared<InterFPGALink>(latency_cycles, clock_period_ns_, capacity);
     const std::string id = linkResourceName(src, dst);
     links_[id] = InterFPGAConnection{src, dst, id, link};
     return link;
@@ -56,16 +58,16 @@ scheduling::Operation MultiFPGASystem::makeTransferOp(
     const std::vector<uint64_t>& predecessors) const
 {
     auto link = getLink(src, dst);
-    (void)timestamp_ns;      // available to callers for logging / payload packing
-    (void)syndrome_bits;
 
     scheduling::Operation op;
-    op.id          = id;
-    op.latency_ns  = link->latencyCycles();
-    op.resource    = linkResourceName(src, dst);
-    op.deadline_ns = deadline_ns;
+    op.id           = id;
+    op.latency_ns   = link->latencyNs();                 // cycles * clock_period_ns
+    op.resource     = linkResourceName(src, dst);
+    op.deadline_ns  = deadline_ns;
     op.predecessors = predecessors;
-    op.opcode      = "FEEDBACK";
+    op.opcode       = "FEEDBACK";
+    op.payload      = packSyndromePacket(
+        { syndrome_bits, static_cast<uint32_t>(timestamp_ns) });
     return op;
 }
 
