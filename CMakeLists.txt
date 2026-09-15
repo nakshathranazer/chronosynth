@@ -453,3 +453,26 @@ target_link_libraries(test_hazard_detector PRIVATE
     ${Z3_LIBRARIES}
 )
 add_test(NAME test_hazard_detector COMMAND test_hazard_detector)
+
+# ---------- Task 31: physical-aware scheduling ----------
+add_library(chronosynth_physical STATIC
+    src/physical/physical_scheduler.cpp
+)
+target_include_directories(chronosynth_physical PUBLIC include)
+target_link_libraries(chronosynth_physical PUBLIC
+    chronosynth_fpga_model
+    chronosynth_scheduler
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_physical_scheduler
+    tests/unit/cpp/physical/test_physical_scheduler.cpp
+)
+target_include_directories(test_physical_scheduler PRIVATE include)
+target_link_libraries(test_physical_scheduler PRIVATE
+    chronosynth_physical
+    chronosynth_fpga_model
+    chronosynth_scheduler
+    ${Z3_LIBRARIES}
+)
+add_test(NAME test_physical_scheduler COMMAND test_physical_scheduler)
