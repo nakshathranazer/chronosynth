@@ -499,3 +499,26 @@ target_link_libraries(test_rtl_generator PRIVATE
     ${Z3_LIBRARIES}
 )
 add_test(NAME test_rtl_generator COMMAND test_rtl_generator)
+
+# ---------- Task 33: automated timing closure ----------
+add_library(chronosynth_timing_closure STATIC
+    src/timing/timing_closure.cpp
+)
+target_include_directories(chronosynth_timing_closure PUBLIC include)
+target_link_libraries(chronosynth_timing_closure PUBLIC
+    chronosynth_scheduler
+    chronosynth_pipeline_extractor
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_timing_closure
+    tests/unit/cpp/timing/test_timing_closure.cpp
+)
+target_include_directories(test_timing_closure PRIVATE include)
+target_link_libraries(test_timing_closure PRIVATE
+    chronosynth_timing_closure
+    chronosynth_scheduler
+    chronosynth_pipeline_extractor
+    ${Z3_LIBRARIES}
+)
+add_test(NAME test_timing_closure COMMAND test_timing_closure)
