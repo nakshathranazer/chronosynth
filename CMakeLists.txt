@@ -326,3 +326,40 @@ if(CHRONOSYNTH_USE_MLIR)
     target_link_libraries(test_chrono_op_verification PRIVATE chronosynth_dialect MLIRIR MLIRArithDialect)
     add_test(NAME test_chrono_op_verification COMMAND test_chrono_op_verification)
 endif()
+
+# ---------- Task 24: Multi-FPGA model ----------
+add_library(chronosynth_multifpga STATIC
+    src/multifpga/inter_fpga_link.cpp
+    src/multifpga/multi_fpga_system.cpp
+)
+target_include_directories(chronosynth_multifpga PUBLIC include)
+target_link_libraries(chronosynth_multifpga PUBLIC chronosynth_scheduler)
+
+add_executable(test_inter_fpga_link tests/unit/cpp/multifpga/test_inter_fpga_link.cpp)
+target_link_libraries(test_inter_fpga_link PRIVATE chronosynth_multifpga)
+target_include_directories(test_inter_fpga_link PRIVATE include)
+add_test(NAME test_inter_fpga_link COMMAND test_inter_fpga_link)
+
+add_executable(test_multi_fpga_system tests/unit/cpp/multifpga/test_multi_fpga_system.cpp)
+target_link_libraries(test_multi_fpga_system PRIVATE chronosynth_multifpga chronosynth_scheduler ${Z3_LIBRARIES})
+target_include_directories(test_multi_fpga_system PRIVATE include)
+add_test(NAME test_multi_fpga_system COMMAND test_multi_fpga_system)
+
+# ---------- Task 25: cross-FPGA merge protocol ----------
+add_library(chronosynth_merge_protocol STATIC
+    src/multifpga/merge_protocol.cpp
+)
+target_include_directories(chronosynth_merge_protocol PUBLIC include)
+target_link_libraries(chronosynth_merge_protocol PUBLIC chronosynth_multifpga chronosynth_scheduler)
+
+add_executable(test_merge_protocol
+    tests/unit/cpp/multifpga/test_merge_protocol.cpp
+)
+target_include_directories(test_merge_protocol PRIVATE include)
+target_link_libraries(test_merge_protocol PRIVATE
+    chronosynth_merge_protocol
+    chronosynth_multifpga
+    chronosynth_scheduler
+    ${Z3_LIBRARIES}
+)
+add_test(NAME test_merge_protocol COMMAND test_merge_protocol)
