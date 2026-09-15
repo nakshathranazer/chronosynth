@@ -68,7 +68,8 @@ struct Node {
 // Edge between two nodes with a compact 8-bit weight.
 // The byte is interpreted as the upper 8 bits of a Q4.12 fraction, i.e.
 //   FixedPoint12::fromRaw(uint16_t(weight) << 4)
-// so weight == 16  ->  1.0 in fixed point;  weight == 255 -> ~0.9961.
+// so weight == 0   -> 0.0,  weight == 16 -> 0.0625,
+//    weight == 255 -> ~0.9961 (largest representable sub-unity).
 // ---------------------------------------------------------------------
 struct Edge {
     uint16_t node_a;

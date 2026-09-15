@@ -89,59 +89,81 @@ HazardReport HazardDetector::analyze(
     }
 
     // ---- RAW --------------------------------------------------------
-    // For every (writer W, reader R) sharing register r, if
-    //     wb_stage(W) >= issue_stage(R)
-    // then R reads before W produces.
-    //   delta = wb_stage(W) - issue_stage(R)
-    //   delta == 0 -> stall 1 (same stage; no intervening latch)
-    //   delta >= 1 -> forward from W's last stage to R's first stage
+    // For each register r a reader R consumes, find the CLOSEST writer W
+    // in program order (highest id).  Then:
+    //   gap = issue(R) - wb(W)
+    //     gap >= 1  -> value is latched before R reads -> Forward
+    //     gap == 0  -> same stage                       -> Stall 1
+    //     gap <= -1 -> W produces after R reads         -> Stall (1 - gap)
+    // If gap >= 2 the register file has been written in a prior cycle
+    // and R reads correctly; skip.
     for (const auto& rv : views) {
         if (!rv.scheduled) continue;
         for (const std::string& r : rv.op->reads) {
+            const scheduling::Operation* nearest = nullptr;
             for (const auto& wv : views) {
                 if (!wv.scheduled || wv.op == rv.op) continue;
                 if (std::find(wv.op->writes.begin(), wv.op->writes.end(), r)
                         == wv.op->writes.end()) continue;
-                if (wv.wb_stage < rv.issue_stage) continue;    // no hazard
-
-                const uint32_t delta = wv.wb_stage - rv.issue_stage;
-
-                Hazard h;
-                h.type          = HazardType::RAW;
-                h.producer      = wv.op->id;
-                h.consumer      = rv.op->id;
-                h.register_name = r;
-                h.stage         = rv.issue_stage;
-                h.description   = "RAW on '" + r + "': op " + std::to_string(wv.op->id)
-                                + " writes back at stage " + std::to_string(wv.wb_stage)
-                                + ", but op " + std::to_string(rv.op->id)
-                                + " reads at stage " + std::to_string(rv.issue_stage);
-                rep.hazards.push_back(h);
-                ++rep.raw_count;
-
-                Resolution res;
-                res.hazard_type       = HazardType::RAW;
-                res.producer          = wv.op->id;
-                res.consumer          = rv.op->id;
-                res.register_name     = r;
-                res.forward_from_stage = wv.wb_stage;
-                res.forward_to_stage   = rv.issue_stage;
-
-                if (delta == 0) {
-                    res.kind         = ResolutionKind::Stall;
-                    res.stall_cycles = 1;
-                    res.description  = "Same-stage RAW on '" + r
-                                     + "'; insert 1 bubble.";
-                    rep.total_bubbles += 1;
-                } else {
-                    res.kind        = ResolutionKind::Forward;
-                    res.description = "Forward '" + r + "' from stage "
-                                    + std::to_string(wv.wb_stage)
-                                    + " to stage " + std::to_string(rv.issue_stage)
-                                    + " (delta=" + std::to_string(delta) + ").";
-                }
-                rep.resolutions.push_back(res);
+                if (!nearest || wv.op->id > nearest->id)
+                    nearest = wv.op;
             }
+            if (!nearest) continue;
+
+            const auto& w_issue = index_of.at(nearest->id);
+            const auto& w_view  = views[w_issue];
+            if (!w_view.scheduled) continue;
+
+            const int32_t gap = static_cast<int32_t>(rv.issue_stage)
+                              - static_cast<int32_t>(w_view.wb_stage);
+
+            // No hazard: writer produced early enough that the register
+            // file has been written for at least one full cycle.
+            if (gap >= 2) continue;
+
+            Hazard h;
+            h.type          = HazardType::RAW;
+            h.producer      = w_view.op->id;
+            h.consumer      = rv.op->id;
+            h.register_name = r;
+            h.stage         = rv.issue_stage;
+            h.description   = "RAW on '" + r + "': op "
+                            + std::to_string(w_view.op->id)
+                            + " writes back at stage "
+                            + std::to_string(w_view.wb_stage)
+                            + ", op " + std::to_string(rv.op->id)
+                            + " reads at stage "
+                            + std::to_string(rv.issue_stage)
+                            + " (gap=" + std::to_string(gap) + ")";
+            rep.hazards.push_back(h);
+            ++rep.raw_count;
+
+            Resolution res;
+            res.hazard_type        = HazardType::RAW;
+            res.producer           = w_view.op->id;
+            res.consumer           = rv.op->id;
+            res.register_name      = r;
+            res.forward_from_stage = w_view.wb_stage;
+            res.forward_to_stage   = rv.issue_stage;
+
+            if (gap >= 1) {
+                res.kind        = ResolutionKind::Forward;
+                res.description = "Forward '" + r + "' from stage "
+                                + std::to_string(w_view.wb_stage)
+                                + " to stage "
+                                + std::to_string(rv.issue_stage)
+                                + " (gap=" + std::to_string(gap) + ").";
+            } else {
+                const uint32_t bubbles = static_cast<uint32_t>(1 - gap);
+                res.kind         = ResolutionKind::Stall;
+                res.stall_cycles = bubbles;
+                res.description  = "Stall consumer op "
+                                 + std::to_string(rv.op->id) + " by "
+                                 + std::to_string(bubbles)
+                                 + " bubble(s) for RAW on '" + r + "'.";
+                rep.total_bubbles += bubbles;
+            }
+            rep.resolutions.push_back(res);
         }
     }
 
@@ -158,8 +180,9 @@ HazardReport HazardDetector::analyze(
                         == bv.op->writes.end()) continue;
                 if (bv.op->id <= av.op->id) continue;   // require B later by id
 
-                // Writer's window overlaps reader's read stage.
-                if (bv.issue_stage > av.issue_stage) continue;
+                // Writer commits before the reader's read completes
+                // (otherwise there is no WAR, just program order).
+                if (bv.wb_stage > av.issue_stage) continue;
 
                 Hazard h;
                 h.type          = HazardType::WAR;

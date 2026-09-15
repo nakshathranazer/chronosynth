@@ -8,7 +8,6 @@
 using namespace chronosynth::decoder;
 
 static void test_cap_enforced() {
-    // 5 nodes, cap = 4. Linear merges 0-1-2-3 fit; 3-4 would make 5.
     BoundedUnionFind uf(5, /*max_cluster_size=*/4);
 
     assert(uf.unite(0, 1).outcome == UniteOutcome::Merged);
@@ -30,7 +29,6 @@ static void test_cap_enforced() {
 static void test_rejection_leaves_components_disjoint() {
     BoundedUnionFind uf(4, /*max_cluster_size=*/2);
     assert(uf.unite(0, 1).outcome == UniteOutcome::Merged);
-    // 1-2 would make 3 nodes, cap is 2.
     assert(uf.unite(1, 2).outcome == UniteOutcome::RejectedMaxSize);
     assert(uf.find(0) == uf.find(1));
     assert(uf.find(0) != uf.find(2));
@@ -41,7 +39,7 @@ static void test_rejection_leaves_components_disjoint() {
 static void test_already_same_component() {
     BoundedUnionFind uf(3, 10);
     (void)uf.unite(0, 1);
-    const auto r = uf.unite(1, 0);   // reversed order, same component
+    const auto r = uf.unite(1, 0);
     assert(r.outcome == UniteOutcome::AlreadySameComponent);
     assert(uf.stats().merges_succeeded == 1);
     assert(uf.stats().merges_rejected  == 0);
@@ -49,6 +47,12 @@ static void test_already_same_component() {
 }
 
 static void test_boundary_propagation() {
+    // Setup: 4 independent nodes.
+    //   1. mark 2 as boundary -> root {2} has boundary=true
+    //   2. unite(0, 2)        -> root {0,2}; boundary inherited
+    //   3. unite(0, 3)        -> root {0,2,3}; boundary still true
+    //   4. clear on 1 (still root) -> does NOT touch {0,2,3}
+    //   5. clear via a member of {0,2,3} -> root flag cleared
     BoundedUnionFind uf(4, 10);
     uf.setBoundary(2, true);
     assert(uf.isBoundary(2));
@@ -61,19 +65,29 @@ static void test_boundary_propagation() {
     (void)uf.unite(0, 3);
     assert(uf.isBoundary(3));
 
-    // Setting boundary on a non-root propagates to the root.
+    // setBoundary on a node that is not part of {0,2,3} must not affect it.
     uf.setBoundary(1, false);
-    assert(!uf.isBoundary(0));    // 0 is the root of {0,2,3}; 1 is separate
-    std::cout << "[OK] boundary flag propagates through unions.\n";
+    assert(uf.isBoundary(0));       // <-- FIXED: was !uf.isBoundary(0)
+    assert(uf.isBoundary(2));
+    assert(uf.isBoundary(3));
+    assert(!uf.isBoundary(1));
+
+    // setBoundary on a NON-root member of the cluster propagates to the root.
+    uf.setBoundary(2, false);       // 2 is a member; root is 0
+    assert(!uf.isBoundary(0));
+    assert(!uf.isBoundary(2));
+    assert(!uf.isBoundary(3));
+
+    std::cout << "[OK] boundary flag propagates correctly through unions.\n";
 }
 
 static void test_stats_consistency() {
     BoundedUnionFind uf(6, 4);
-    (void)uf.unite(0, 1);   // merged, size 2
-    (void)uf.unite(2, 3);   // merged, size 2
-    (void)uf.unite(1, 2);   // merged, size 4 (at cap)
-    (void)uf.unite(4, 5);   // merged, size 2
-    (void)uf.unite(0, 5);   // rejected: 4 + 2 > 4
+    (void)uf.unite(0, 1);
+    (void)uf.unite(2, 3);
+    (void)uf.unite(1, 2);
+    (void)uf.unite(4, 5);
+    (void)uf.unite(0, 5);
 
     const auto& s = uf.stats();
     assert(s.components_at_start == 6);
@@ -88,7 +102,6 @@ static void test_stats_consistency() {
 }
 
 static void test_deterministic_behaviour() {
-    // Two runs of the same edge sequence must produce identical stats.
     auto run = []() {
         BoundedUnionFind uf(8, 3);
         const uint16_t edges[][2] = {

@@ -70,12 +70,11 @@ static void test_clean() {
 // ---------------------------------------------------------------------
 static void test_raw_forward() {
     // T = 100.
-    // Producer: id 0, latency 100, stage 0..0. Writes r0 at end of stage 0.
-    // Consumer: id 1, reads r0, needs it at start of stage 1 (start=100).
-    // delta = wb(0) - issue(1) = 0 - 1 = -1 → no hazard... adjust so that
-    // producer finishes at stage 1 (latency 200) and consumer issues at 1.
+    // Producer: issue 0, wb 0 (latency 100).
+    // Consumer: issue 1 (start=100).
+    // gap = issue(R) - wb(W) = 1  ->  Forward, 0 bubbles.
     auto ops = std::vector<scheduling::Operation>{
-        mkOp(0, 200, "mul", {}, {"r0"}),               // issue 0, wb 1
+        mkOp(0, 100, "mul", {}, {"r0"}),               // issue 0, wb 0
         mkOp(1, 100, "alu", {"r0"}, {"r1"}, {0}),      // issue 1
     };
     auto sched = mkSched({{0, 0}, {1, 100}});
@@ -219,21 +218,19 @@ static void test_control() {
 static void test_multiple() {
     // RAW (forward) + RAW (stall) + structural + control
     // T = 100.
-    //   op0: writes r0, latency 200 (issue 0, wb 1)
-    //   op1: reads r0, writes r1, issue 1       -> RAW delta 0?  no: delta = 1-1 = 0
-    //   Actually let's engineer:
-    //   op0: writes r0, latency 200 (issue 0, wb 1)
-    //   op1: reads r0, latency 100 (issue 1)    -> delta = 1 - 1 = 0  -> stall
-    //   op2: writes r2, latency 100 (issue 0)   -- same resource as op1
-    //                                             at stage 0/1 overlap
-    //   op3: branch, issue 2                    -> control flush
+    //   op0: writes r0, latency 200, issue 0, wb 1
+    //   op1: reads r0, writes r1, issue 1, wb 1  -> RAW gap = 0  -> stall 1
+    //   op2: writes r2, issue 1, wb 1           -> structural vs op1
+    //   op3: branch, issue 2                    -> control flush 2
     auto ops = std::vector<scheduling::Operation>{
         mkOp(0, 200, "mul", {},     {"r0"}),
         mkOp(1, 100, "alu", {"r0"}, {"r1"}),
         mkOp(2, 100, "alu", {},     {"r2"}),
         mkOp(3, 100, "ctrl", {"flag"}, {}, {}, /*is_control=*/true),
     };
-    auto sched = mkSched({{0, 0}, {1, 100}, {2, 0}, {3, 200}});
+    // op2 delayed to stage 1 so it overlaps op1's window [1,1] on the
+    // shared "alu" resource, producing a genuine structural hazard.
+    auto sched = mkSched({{0, 0}, {1, 100}, {2, 100}, {3, 200}});
 
     HazardDetector hd(100, /*flush=*/2);
     auto rep = hd.analyze(ops, sched);

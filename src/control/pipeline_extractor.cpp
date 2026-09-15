@@ -27,37 +27,51 @@ uint64_t PipelineExtractor::computeCriticalPath(
     by_id.reserve(ops.size());
     for (const auto& op : ops) by_id[op.id] = &op;
 
-    // Iterative-friendly memoized DFS with cycle detection.
-    std::unordered_map<uint64_t, uint64_t> finish;
-    std::unordered_set<uint64_t>           on_stack;
+    // Kahn topological order + longest-path DP.  Iterative: safe for deep
+    // chains that would blow the call stack with a recursive DFS.
+    std::unordered_map<uint64_t, uint32_t>             indeg;
+    std::unordered_map<uint64_t, std::vector<uint64_t>> succ;
 
-    std::function<uint64_t(uint64_t)> rec = [&](uint64_t id) -> uint64_t {
-        auto fit = finish.find(id);
-        if (fit != finish.end()) return fit->second;
-
-        if (!on_stack.insert(id).second)
-            throw std::runtime_error(
-                "PipelineExtractor::computeCriticalPath: cycle detected at op "
-                + std::to_string(id));
-
-        auto oit = by_id.find(id);
-        if (oit == by_id.end()) {
-            on_stack.erase(id);
-            return 0;
+    for (const auto& op : ops) {
+        indeg.emplace(op.id, 0u);
+    }
+    for (const auto& op : ops) {
+        for (uint64_t p : op.predecessors) {
+            if (!by_id.count(p)) continue;         // ignore unknown preds
+            succ[p].push_back(op.id);
+            ++indeg[op.id];
         }
+    }
 
-        uint64_t pred_max = 0;
-        for (uint64_t p : oit->second->predecessors)
-            pred_max = std::max(pred_max, rec(p));
+    std::vector<uint64_t> queue;
+    queue.reserve(ops.size());
+    for (const auto& [id, d] : indeg)
+        if (d == 0) queue.push_back(id);
 
-        const uint64_t f = pred_max + oit->second->latency_ns;
+    std::unordered_map<uint64_t, uint64_t> finish;
+    std::size_t processed = 0;
+
+    for (std::size_t qi = 0; qi < queue.size(); ++qi) {
+        const uint64_t id = queue[qi];
+        const uint64_t f  = finish[id] + by_id.at(id)->latency_ns;
         finish[id] = f;
-        on_stack.erase(id);
-        return f;
-    };
+        ++processed;
+
+        for (uint64_t s : succ[id]) {
+            auto it = finish.find(s);
+            if (it == finish.end() || it->second < f) finish[s] = f;
+            if (--indeg[s] == 0) queue.push_back(s);
+        }
+    }
+
+    if (processed < ops.size())
+        throw std::runtime_error(
+            "PipelineExtractor::computeCriticalPath: cycle detected "
+            "(processed " + std::to_string(processed) + " of "
+            + std::to_string(ops.size()) + " ops)");
 
     uint64_t cp = 0;
-    for (const auto& op : ops) cp = std::max(cp, rec(op.id));
+    for (const auto& [_, v] : finish) cp = std::max(cp, v);
     return cp;
 }
 
