@@ -375,3 +375,15 @@ add_executable(test_decoder_pipeline tests/unit/cpp/hardware/test_decoder_pipeli
 target_include_directories(test_decoder_pipeline PRIVATE include)
 target_link_libraries(test_decoder_pipeline PRIVATE chronosynth_decoder_pipeline chronosynth_scheduler)
 add_test(NAME test_decoder_pipeline COMMAND test_decoder_pipeline)
+
+# ---------- Task 27: union-find data structures (12-bit fixed point) ----------
+add_library(chronosynth_decoder_types STATIC
+    src/decoder/union_find_types.cpp
+)
+target_include_directories(chronosynth_decoder_types PUBLIC include)
+target_link_libraries(chronosynth_decoder_types PUBLIC nlohmann_json::nlohmann_json)
+
+add_executable(test_union_find_types tests/unit/cpp/decoder/test_union_find_types.cpp)
+target_include_directories(test_union_find_types PRIVATE include)
+target_link_libraries(test_union_find_types PRIVATE chronosynth_decoder_types)
+add_test(NAME test_union_find_types COMMAND test_union_find_types)
