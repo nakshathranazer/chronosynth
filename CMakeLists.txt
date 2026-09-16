@@ -14,6 +14,19 @@ else()
 endif()
 find_package(Z3 REQUIRED)
 
+# Yosys is REQUIRED by Task 32 (synthesis regression check) and Task 34
+# (formal equivalence).  Locate it once, here, so both tasks can use it.
+if(NOT DEFINED YOSYS_BINARY OR YOSYS_BINARY STREQUAL "YOSYS_BINARY-NOTFOUND")
+    find_program(YOSYS_BINARY NAMES yosys)
+endif()
+if(NOT YOSYS_BINARY)
+    message(FATAL_ERROR
+        "Yosys is REQUIRED for Tasks 32 & 34 but was not found on PATH.\n"
+        "  * Install it (apt install yosys, or build from source), or\n"
+        "  * Re-run cmake with -DYOSYS_BINARY=/absolute/path/to/yosys")
+endif()
+message(STATUS "Using Yosys at ${YOSYS_BINARY}")
+
 # Mockturtle path with environment variable override
 if(DEFINED ENV{MOCKTURTLE_ROOT})
   set(MOCKTURTLE_ROOT "$ENV{MOCKTURTLE_ROOT}" CACHE PATH "Root of mockturtle installation")
@@ -498,6 +511,10 @@ target_link_libraries(test_rtl_generator PRIVATE
     chronosynth_scheduler
     ${Z3_LIBRARIES}
 )
+# Task 32 also runs the emitted SV through Yosys as a regression check.
+target_compile_definitions(test_rtl_generator PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
 add_test(NAME test_rtl_generator COMMAND test_rtl_generator)
 
 # ---------- Task 33: automated timing closure ----------
@@ -524,19 +541,6 @@ target_link_libraries(test_timing_closure PRIVATE
 add_test(NAME test_timing_closure COMMAND test_timing_closure)
 
 # ---------- Task 34: formal verification (Yosys REQUIRED) ----------
-# Locate the Yosys binary at configure time.  If this fails, cmake aborts.
-# Override with:  cmake .. -DYOSYS_BINARY=/path/to/yosys
-if(NOT DEFINED YOSYS_BINARY OR YOSYS_BINARY STREQUAL "YOSYS_BINARY-NOTFOUND")
-    find_program(YOSYS_BINARY NAMES yosys)
-endif()
-if(NOT YOSYS_BINARY)
-    message(FATAL_ERROR
-        "Yosys is REQUIRED for Task 34 but was not found on PATH.\n"
-        "  * Install it (apt install yosys, or build from source), or\n"
-        "  * Re-run cmake with -DYOSYS_BINARY=/absolute/path/to/yosys")
-endif()
-message(STATUS "Task 34: using Yosys at ${YOSYS_BINARY}")
-
 add_library(chronosynth_verification STATIC
     src/verification/formal_verification.cpp
 )
