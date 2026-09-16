@@ -565,3 +565,28 @@ target_compile_definitions(test_formal_verification PRIVATE
     YOSYS_BINARY_PATH="${YOSYS_BINARY}"
 )
 add_test(NAME test_formal_verification COMMAND test_formal_verification)
+
+# ---------- Task 35: resource arbitration with channel_busy bitmask ----------
+add_library(chronosynth_arbitration STATIC
+    src/arbitration/channel_busy.cpp
+)
+target_include_directories(chronosynth_arbitration PUBLIC include)
+target_link_libraries(chronosynth_arbitration PUBLIC
+    chronosynth_scheduler
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_channel_busy
+    tests/unit/cpp/arbitration/test_channel_busy.cpp
+)
+target_include_directories(test_channel_busy PRIVATE include)
+target_link_libraries(test_channel_busy PRIVATE
+    chronosynth_arbitration
+    chronosynth_scheduler
+    ${Z3_LIBRARIES}
+)
+# Runs the emitted SV through Yosys as a synthesis regression check.
+target_compile_definitions(test_channel_busy PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
+add_test(NAME test_channel_busy COMMAND test_channel_busy)
