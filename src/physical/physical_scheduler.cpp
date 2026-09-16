@@ -191,6 +191,10 @@ PhysicalSchedule PhysicalScheduler::schedule(
                                             max_ops_per_group_ * 2);
     std::vector<uint32_t> region_load(grid_.numRegions(), 0);
 
+    // Placement cost uses the same metric the final report uses:
+    // intra-region edges cost 120 ps, inter-region edges cost 300 ps.
+    // Minimising Manhattan distance alone would be a different objective
+    // and could report an "improvement" that the delay model disagrees with.
     auto group_placement_cost = [&](const std::vector<uint64_t>& gids,
                                     RegionCoord c) -> uint64_t {
         uint64_t total = 0;
@@ -200,7 +204,8 @@ PhysicalSchedule PhysicalScheduler::schedule(
             for (const auto& [other, w] : ait->second) {
                 auto pit = optimized_region.find(other);
                 if (pit == optimized_region.end()) continue;
-                total += static_cast<uint64_t>(w) * grid_.manhattan(c, pit->second);
+                total += static_cast<uint64_t>(w)
+                       * grid_.wireDelayPs(c, pit->second);
             }
         }
         return total;
