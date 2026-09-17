@@ -637,3 +637,28 @@ target_compile_definitions(test_pmu PRIVATE
     YOSYS_BINARY_PATH="${YOSYS_BINARY}"
 )
 add_test(NAME test_pmu COMMAND test_pmu)
+
+# ---------- Task 38: jitter + alignment constraint enforcement ----------
+add_library(chronosynth_pulse_constraints STATIC
+    src/timing/pulse_constraints.cpp
+)
+target_include_directories(chronosynth_pulse_constraints PUBLIC include)
+target_link_libraries(chronosynth_pulse_constraints PUBLIC
+    chronosynth_scheduler
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_pulse_constraints
+    tests/unit/cpp/timing/test_pulse_constraints.cpp
+)
+target_include_directories(test_pulse_constraints PRIVATE include)
+target_link_libraries(test_pulse_constraints PRIVATE
+    chronosynth_pulse_constraints
+    chronosynth_scheduler
+    ${Z3_LIBRARIES}
+)
+# Runs the emitted monitor SV through Yosys as a synthesis regression check.
+target_compile_definitions(test_pulse_constraints PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
+add_test(NAME test_pulse_constraints COMMAND test_pulse_constraints)
