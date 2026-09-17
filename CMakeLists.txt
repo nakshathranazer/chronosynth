@@ -590,3 +590,50 @@ target_compile_definitions(test_channel_busy PRIVATE
     YOSYS_BINARY_PATH="${YOSYS_BINARY}"
 )
 add_test(NAME test_channel_busy COMMAND test_channel_busy)
+
+# ---------- Task 36: measurement events as asynchronous interrupts ----------
+add_library(chronosynth_measurement STATIC
+    src/measurement/meas_fifo.cpp
+)
+target_include_directories(chronosynth_measurement PUBLIC include)
+target_link_libraries(chronosynth_measurement PUBLIC
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_meas_fifo
+    tests/unit/cpp/measurement/test_meas_fifo.cpp
+)
+target_include_directories(test_meas_fifo PRIVATE include)
+target_link_libraries(test_meas_fifo PRIVATE
+    chronosynth_measurement
+    ${Z3_LIBRARIES}
+)
+# Runs the emitted meas_fifo + meas_isr SV through Yosys as a
+# synthesis regression check.
+target_compile_definitions(test_meas_fifo PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
+add_test(NAME test_meas_fifo COMMAND test_meas_fifo)
+
+# ---------- Task 37: power management (DVFS) ----------
+add_library(chronosynth_power STATIC
+    src/power/pmu.cpp
+)
+target_include_directories(chronosynth_power PUBLIC include)
+target_link_libraries(chronosynth_power PUBLIC
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_pmu
+    tests/unit/cpp/power/test_pmu.cpp
+)
+target_include_directories(test_pmu PRIVATE include)
+target_link_libraries(test_pmu PRIVATE
+    chronosynth_power
+    ${Z3_LIBRARIES}
+)
+# Runs the emitted PMU SV through Yosys as a synthesis regression check.
+target_compile_definitions(test_pmu PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
+add_test(NAME test_pmu COMMAND test_pmu)
