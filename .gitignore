@@ -22,3 +22,5 @@ test_oracle.v
 cmakereference sept 4 2026
 debug_chronosynth.sh
 debug_cmake.sh
+*.bak-*
+out_src.txt
