@@ -1,4 +1,19 @@
 #!/usr/bin/env python3
+# --- deterministic-fixture preamble (auto-inserted by seed_grover.py) ---
+import os as _os, random as _random
+try:
+    import numpy as _np
+    _np.random.seed(int(_os.environ.get("QISKIT_SEED", "42")))
+except Exception:
+    pass
+_random.seed(int(_os.environ.get("QISKIT_SEED", "42")))
+try:
+    from qiskit.utils import algorithm_globals as _ag
+    _ag.random_seed = int(_os.environ.get("QISKIT_SEED", "42"))
+except Exception:
+    pass
+# --- end deterministic-fixture preamble ---
+
 import sys
 import json
 import tempfile

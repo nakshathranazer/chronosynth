@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+
+# --- deterministic fixture (auto-inserted by patch_grover_sh.py) ---
+export PYTHONHASHSEED=0
+export QISKIT_SEED=42
+# --- end deterministic fixture ---
 set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${BUILD_DIR:-$SCRIPT_DIR/build}"
