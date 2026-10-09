@@ -167,7 +167,7 @@ std::string RTLGenerator::generateTopModule() const {
     // Writeback data path (choose mem_data when reg_write, else alu_result).
     os << "  assign wb_data = mem_wb_q.reg_write ? mem_wb_q.mem_data : mem_wb_q.alu_result;\n\n";
 
-    os << "  " << p << "_wb_stage #(.DATA_WIDTH(DATA_WIDTH)) u_wb (\n";
+    os << "  " << p << "_wb_stage #(.DATA_WIDTH(DATA_WIDTH), .ADDR_WIDTH(ADDR_WIDTH)) u_wb (\n";
     os << "    .clk(clk), .rst_n(rst_n),\n";
     os << "    .mem_wb_q(mem_wb_q),\n";
     os << "    .retire(retire), .retire_pc(retire_pc)\n";
@@ -262,12 +262,20 @@ std::string RTLGenerator::generateIDStage() const {
     os << "  input  logic [DATA_WIDTH-1:0] wb_rd_data,\n";
     os << "  input  logic                  wb_reg_write\n";
     os << ");\n";
+    os << "  // Register file: synchronous write, NO async reset.\n";
+    os << "  //\n";
+    os << "  // Yosys's proc_arst pass rejects an async reset that writes\n";
+    os << "  // a memory array ('Async reset causes memory write'), and\n";
+    os << "  // most FPGA block RAMs cannot implement async-reset-of-\n";
+    os << "  // contents in hardware anyway.  Resetting all NUM_REGS bits\n";
+    os << "  // would cost ~1k LUTs of reset routing for a guarantee that\n";
+    os << "  // real ISA code never relies on: every register is written\n";
+    os << "  // before it is read, and register 0 is pinned to zero by the\n";
+    os << "  // `wb_rd_addr != '0` write bypass below and the `rs == '0`\n";
+    os << "  // read bypass in the always_comb block that follows.\n";
     os << "  logic [DATA_WIDTH-1:0] regfile [0:NUM_REGS-1];\n";
-    os << "  integer i;\n";
-    os << "  always_ff @(posedge clk or negedge rst_n) begin\n";
-    os << "    if (!rst_n) begin\n";
-    os << "      for (i = 0; i < NUM_REGS; i++) regfile[i] <= '0;\n";
-    os << "    end else if (wb_reg_write && (wb_rd_addr != '0)) begin\n";
+    os << "  always_ff @(posedge clk) begin\n";
+    os << "    if (wb_reg_write && (wb_rd_addr != '0)) begin\n";
     os << "      regfile[wb_rd_addr] <= wb_rd_data;\n";
     os << "    end\n";
     os << "  end\n";
@@ -394,13 +402,14 @@ std::string RTLGenerator::generateWBStage() const {
     const std::string p = cfg_.module_prefix;
     std::ostringstream os;
     os << "module " << p << "_wb_stage #(\n";
-    os << "  parameter int DATA_WIDTH = " << cfg_.data_width << "\n";
+    os << "  parameter int DATA_WIDTH = " << cfg_.data_width << ",\n";
+    os << "  parameter int ADDR_WIDTH = " << cfg_.addr_width << "\n";
     os << ") (\n";
     os << "  input  logic        clk,\n";
     os << "  input  logic        rst_n,\n";
     os << "  input  mem_wb_t     mem_wb_q,\n";
     os << "  output logic        retire,\n";
-    os << "  output logic [31:0] retire_pc\n";
+    os << "  output logic [ADDR_WIDTH-1:0] retire_pc\n";
     os << ");\n";
     os << "  assign retire    = mem_wb_q.valid && mem_wb_q.reg_write;\n";
     os << "  assign retire_pc = '0;\n";
