@@ -102,6 +102,7 @@ add_executable(test_timing_budget tests/unit/cpp/test_timing_budget.cpp src/phas
 
 # Task 4
 add_executable(test_continuous_measurement tests/unit/cpp/test_continuous_measurement.cpp src/phase0/continuous_measurement.cpp src/phase0/chronolr_stabilizer.cpp)
+target_link_libraries(test_continuous_measurement chronosynth_decoder_pipeline)
 
 # Task 5
 add_executable(test_chronolr_stabilizer tests/unit/cpp/test_chronolr_stabilizer.cpp src/phase0/chronolr_stabilizer.cpp)
@@ -117,6 +118,7 @@ target_link_libraries(test_fpga_model chronosynth_fpga_model)
 
 # Task 8
 add_executable(test_control_hardware tests/unit/cpp/test_control_hardware.cpp)
+target_link_libraries(test_control_hardware chronosynth_fpga_model)
 
 # Task 9
 add_library(chronosynth_analysis STATIC src/analysis/region_detector.cpp)
@@ -216,6 +218,7 @@ target_compile_definitions(test_chrono_dialect PRIVATE PROJECT_SOURCE_DIR="${CMA
 
 add_executable(test_decoder_model tests/unit/cpp/test_decoder_model.cpp)
 target_include_directories(test_decoder_model PRIVATE include)
+target_link_libraries(test_decoder_model PRIVATE chronosynth_decoder_pipeline)
 add_test(NAME test_decoder_model COMMAND test_decoder_model)
 
 add_library(chronosynth_scheduler STATIC src/scheduling/scheduler.cpp)
@@ -237,7 +240,13 @@ add_test(NAME test_greedy_scheduler COMMAND test_greedy_scheduler)
 
 add_library(chronosynth_control STATIC src/control/control_ir_generator.cpp)
 target_include_directories(chronosynth_control PUBLIC include)
-target_link_libraries(chronosynth_control nlohmann_json::nlohmann_json)
+# control_ir_generator.cpp constructs a DecoderModel (FEEDBACK case),
+# whose default member initializers call into decoder_model.cpp.  Those
+# accessors are compiled into chronosynth_decoder_pipeline.
+target_link_libraries(chronosynth_control PUBLIC
+    chronosynth_decoder_pipeline
+    nlohmann_json::nlohmann_json
+)
 
 add_executable(test_control_ir_generator tests/unit/cpp/test_control_ir_generator.cpp)
 target_link_libraries(test_control_ir_generator chronosynth_control)
@@ -320,6 +329,7 @@ if(CHRONOSYNTH_USE_MLIR)
         chronosynth_scheduler
         chronosynth_greedy
         chronosynth_control
+        chronosynth_fpga_model
         chronosynth_dialect
         chronosynth_conversion
         MLIRArithDialect
@@ -394,6 +404,7 @@ add_test(NAME test_merge_protocol COMMAND test_merge_protocol)
 # ---------- Task 26: streaming decoder pipeline ----------
 add_library(chronosynth_decoder_pipeline STATIC
     src/hardware/decoder_pipeline.cpp
+    src/hardware/decoder_model.cpp
 )
 target_include_directories(chronosynth_decoder_pipeline PUBLIC include)
 target_link_libraries(chronosynth_decoder_pipeline PUBLIC nlohmann_json::nlohmann_json)
@@ -717,3 +728,35 @@ if(CHRONOSYNTH_USE_MLIR)
 endif()
 add_test(NAME test_chronosynth_e2e_full COMMAND test_chronosynth_e2e_full
     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+# ---------- Task 39: FPGA backend ----------
+add_library(chronosynth_backend STATIC
+    src/backend/fpga_backend.cpp
+)
+target_include_directories(chronosynth_backend PUBLIC
+    include
+    ${MOCKTURTLE_INCLUDE_DIR}
+    ${KITTY_INCLUDE_DIR}
+)
+target_link_libraries(chronosynth_backend PUBLIC
+    chronosynth_arbitration
+    chronosynth_pipeline_extractor
+)
+
+add_executable(test_fpga_backend
+    tests/unit/cpp/backend/test_fpga_backend.cpp
+)
+target_link_libraries(test_fpga_backend chronosynth_backend chronosynth_pipeline_extractor)
+target_include_directories(test_fpga_backend PRIVATE
+    include
+    ${MOCKTURTLE_INCLUDE_DIR}
+    ${KITTY_INCLUDE_DIR}
+)
+# Locate yosys at configure time so this target is self-contained
+# (the earlier YOSYS_BINARY_PATH may have gone out of scope by the
+# time this block is parsed).
+target_compile_definitions(test_fpga_backend PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
+add_test(NAME test_fpga_backend COMMAND test_fpga_backend)
+
