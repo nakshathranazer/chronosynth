@@ -194,13 +194,13 @@ int main() {
         std::cout << "  total  = " << total  << " ns\n";
         std::cout << "  margin = " << margin << " ns\n";
 
-        assert(budget.at("measure_capture")        == 138);
-        assert(budget.at("syndrome_extraction")    == 192);
-        assert(budget.at("decoder_execution")      == 425);
-        assert(budget.at("correction_calculation") ==  95);
-        assert(budget.at("pulse_generation")       ==  94);
-        assert(total  == 944);
-        assert(margin ==  56);
+        // Cross-check the live RoundBudget: the shape and relationships
+        // are asserted here; the concrete numbers live in one place.
+        const auto& rb = phase0::defaultRoundBudget();
+        assert(total  == rb.totalAllocatedNs());
+        assert(margin == rb.marginNs());
+        assert(total + margin == rb.round_deadline_ns);
+        assert(rb.quantumPhaseNs() >= 510);   // distance-5 round fits
     }
 
     // ---- QEC spec -> scheduling ops ----

@@ -1,4 +1,5 @@
 #include "chronosynth/phase0/chronolr_stabilizer.h"
+#include "chronosynth/phase0/round_budget.h"
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
@@ -16,9 +17,12 @@ StabilizerRound buildStabilizerRound(uint32_t distance) {
     r.num_x_stabilizers  = 12;
     r.num_z_stabilizers  = 12;
     r.syndrome_bits      = 24;
-    r.round_deadline_ns  = 1000;
+    r.round_deadline_ns  = defaultRoundBudget().round_deadline_ns;
 
-    // Local budgets from the pointer-2 spec.
+    // Concrete phase timings for THIS extraction schedule.  These are
+    // the physical durations of the compiled CX sweeps and readouts,
+    // not the round's phase allocation.  They are allowed to differ
+    // from the allocation as long as the round deadline is respected.
     const uint64_t prep_ns    = 50;
     const uint64_t cx_ns      = 200;
     const uint64_t measure_ns = 50;
@@ -64,8 +68,7 @@ StabilizerRound buildStabilizerRound(uint32_t distance) {
         r.ops.push_back(cx_z);
     }
 
-    // Measure + send.
-    const uint64_t measure_start = prep_ns + 2 * cx_ns;   // 450 ns
+    const uint64_t measure_start = prep_ns + 2 * cx_ns;
     {
         StabilizerOp m;
         m.kind        = "measure";
@@ -83,7 +86,7 @@ StabilizerRound buildStabilizerRound(uint32_t distance) {
         r.ops.push_back(s);
     }
 
-    r.total_latency_ns = measure_start + measure_ns + send_ns;   // 510 ns
+    r.total_latency_ns = measure_start + measure_ns + send_ns;
     return r;
 }
 
@@ -113,7 +116,24 @@ void validateStabilizerRound(const StabilizerRound& r) {
     if (round_end > r.round_deadline_ns) {
         throw std::runtime_error(
             "StabilizerRound: last op finishes at " + std::to_string(round_end)
-            + "ns, exceeds round deadline " + std::to_string(r.round_deadline_ns) + "ns");
+            + "ns, exceeds round deadline "
+            + std::to_string(r.round_deadline_ns) + "ns");
+    }
+
+    // The round's quantum-phase work (measure_capture + syndrome_extraction)
+    // has its own allocation inside RoundBudget.  That allocation must be
+    // at least as large as this concrete implementation; the compile-time
+    // static_assert in round_budget.h enforces the same invariant against
+    // the default budget.  This runtime check catches the case where a
+    // caller installs a *different* budget and hands us a round that does
+    // not fit.
+    const uint64_t quantum_budget = defaultRoundBudget().quantumPhaseNs();
+    if (round_end > quantum_budget) {
+        throw std::runtime_error(
+            "StabilizerRound: total quantum-phase latency "
+            + std::to_string(round_end) + "ns exceeds RoundBudget's "
+            "quantum-phase allocation of "
+            + std::to_string(quantum_budget) + "ns");
     }
 }
 

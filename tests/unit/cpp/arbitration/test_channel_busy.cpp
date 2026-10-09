@@ -74,7 +74,6 @@ static void test_mask_out_of_range() {
 
 static void test_mask_find() {
     ChannelBusyMask m;
-    // Free bits: 0,1,3,5..63.  Busy: 2,4.
     m.set(2); m.set(4);
 
     assert(m.findFirstFree(0) == 0);
@@ -91,7 +90,6 @@ static void test_mask_find() {
     assert(m.findLastFree(4) == 3);
     assert(m.findLastFree(2) == 1);
 
-    // Fully busy -> no free slot.
     m.setAll();
     assert(m.findFirstFree(0) == -1);
     assert(m.findFirstBusy(0) == 0);
@@ -106,8 +104,8 @@ static void test_compile_time_clean() {
     ResourceArbitrator arb(8);
     std::vector<ResourceRequest> reqs = {
         mkReq(0, 0,   0, 10),
-        mkReq(1, 0, 100, 10),    // same channel, no overlap
-        mkReq(2, 1,   0, 10),    // different channel
+        mkReq(1, 0, 100, 10),
+        mkReq(2, 1,   0, 10),
         mkReq(3, 2,  50, 10),
     };
     auto rep = arb.validateSchedule(reqs);
@@ -119,7 +117,7 @@ static void test_compile_time_overlap() {
     ResourceArbitrator arb(8);
     std::vector<ResourceRequest> reqs = {
         mkReq(0, 3, 0,  100),
-        mkReq(1, 3, 50, 100),   // overlaps [50,100)
+        mkReq(1, 3, 50, 100),
     };
     auto rep = arb.validateSchedule(reqs);
     assert(rep.has_conflict);
@@ -135,9 +133,7 @@ static void test_compile_time_overlap() {
 
 static void test_compile_time_channel_oob() {
     ResourceArbitrator arb(4);
-    std::vector<ResourceRequest> reqs = {
-        mkReq(0, 4, 0, 10),   // channel 4 does not exist (0..3)
-    };
+    std::vector<ResourceRequest> reqs = { mkReq(0, 4, 0, 10) };
     auto rep = arb.validateSchedule(reqs);
     assert(rep.has_conflict);
     assert(rep.diagnostic.find("only 4 channels") != std::string::npos);
@@ -154,7 +150,6 @@ static void test_compile_time_zero_duration() {
 }
 
 static void test_adjacent_windows_ok() {
-    // [0,10) and [10,20) on same channel do not overlap (end-exclusive).
     ResourceArbitrator arb(4);
     std::vector<ResourceRequest> reqs = {
         mkReq(0, 0, 0,  10),
@@ -166,7 +161,7 @@ static void test_adjacent_windows_ok() {
 }
 
 // ---------------------------------------------------------------------
-// 3. Runtime simulation: clean schedule -> zero hardware blocks.
+// 3. Runtime simulation.
 // ---------------------------------------------------------------------
 static void test_simulate_clean() {
     ResourceArbitrator arb(8);
@@ -174,7 +169,7 @@ static void test_simulate_clean() {
         mkReq(0, 0,   0, 50),
         mkReq(1, 1,   0, 30),
         mkReq(2, 2,   0, 40),
-        mkReq(3, 0, 100, 50),   // same channel, no overlap
+        mkReq(3, 0, 100, 50),
     };
     auto cr = arb.validateSchedule(reqs);
     assert(!cr.has_conflict);
@@ -187,30 +182,22 @@ static void test_simulate_clean() {
     std::cout << "[OK] simulate: clean schedule -> 0 hardware blocks.\n";
 }
 
-// ---------------------------------------------------------------------
-// 4. Runtime simulation: defensive path when compile-time was wrong.
-//    Intentionally overlapping requests: the compiler would reject, but
-//    the hardware simulation shows how the mask defends itself.
-// ---------------------------------------------------------------------
 static void test_simulate_defensive() {
     ResourceArbitrator arb(8);
     std::vector<ResourceRequest> reqs = {
         mkReq(0, 0,  0, 40),
-        mkReq(1, 0, 10, 40),   // overlaps op 0 on channel 0
-        mkReq(2, 0, 20, 40),   // overlaps op 0 and op 1
+        mkReq(1, 0, 10, 40),
+        mkReq(2, 0, 20, 40),
     };
-    // Compile-time correctly identifies this as bad.
     auto cr = arb.validateSchedule(reqs);
     assert(cr.has_conflict);
 
-    // Runtime still grants all three, deferring each to the next tick.
     auto sr = arb.simulate(reqs, /*T=*/10);
     assert(sr.grants.size() == 3);
     assert(sr.hardware_block_count >= 2);
     for (const auto& g : sr.grants)
         assert(g.channel == 0);
 
-    // Order of grants is by ready_at, not by op_id.
     assert(sr.grants[0].op_id == 0);
     assert(sr.grants[0].granted_at_ns == 0);
     assert(sr.grants[1].granted_at_ns >= 40);
@@ -220,9 +207,6 @@ static void test_simulate_defensive() {
               << sr.hardware_block_count << ".\n";
 }
 
-// ---------------------------------------------------------------------
-// 5. Runtime simulation on distinct channels runs in parallel.
-// ---------------------------------------------------------------------
 static void test_simulate_parallel() {
     ResourceArbitrator arb(4);
     std::vector<ResourceRequest> reqs = {
@@ -238,7 +222,7 @@ static void test_simulate_parallel() {
 }
 
 // ---------------------------------------------------------------------
-// 6. Bridge from Operation/Schedule.
+// 4. Bridge from Operation/Schedule.
 // ---------------------------------------------------------------------
 static void test_requests_from_schedule() {
     scheduling::Schedule sched;
@@ -260,7 +244,6 @@ static void test_requests_from_schedule() {
     auto cr = arb.validateSchedule(reqs);
     assert(!cr.has_conflict);
 
-    // Unknown resource name throws.
     bool threw = false;
     std::unordered_map<std::string, uint32_t> empty;
     try { (void)requestsFromSchedule(ops, sched, empty); }
@@ -271,7 +254,8 @@ static void test_requests_from_schedule() {
 }
 
 // ---------------------------------------------------------------------
-// 7. SV emission shape.
+// 5. SV emission shape.  The arbiter now uses channel_busy as the
+//    register directly (no redundant busy_q alias).
 // ---------------------------------------------------------------------
 static void test_sv_shape() {
     auto sv = emitBusyMaskArbiterSV(8, "chronosynth");
@@ -279,14 +263,12 @@ static void test_sv_shape() {
     assert(sv.find("channel_busy")   != std::string::npos);
     assert(sv.find("conflict_stall") != std::string::npos);
     assert(sv.find("eligible")       != std::string::npos);
-    assert(sv.find("busy_q")         != std::string::npos);
-    // Defensive check present.
-    assert(sv.find("|(req & busy_q)") != std::string::npos);
+    assert(sv.find("|(req & channel_busy)") != std::string::npos);
     std::cout << "[OK] emitted SV has required signals and defensive check.\n";
 }
 
 // ---------------------------------------------------------------------
-// 8. Yosys synthesis of the emitted SV.
+// 6. Yosys synthesis of the emitted SV.
 // ---------------------------------------------------------------------
 static void test_sv_yosys_synthesis() {
     const std::string sv_path  = "/tmp/chronosynth_busy_mask_arbiter.sv";
@@ -319,12 +301,11 @@ static void test_sv_yosys_synthesis() {
 }
 
 // ---------------------------------------------------------------------
-// 9. JSON export.
+// 7. JSON export.
 // ---------------------------------------------------------------------
 static void test_json() {
     ResourceArbitrator arb(4);
 
-    // Conflict JSON.
     auto cr = arb.validateSchedule({ mkReq(0, 0, 0, 10), mkReq(1, 0, 5, 10) });
     auto cj = arb.toJson(cr);
     assert(cj["has_conflict"] == true);
@@ -332,7 +313,6 @@ static void test_json() {
     assert(cj["op_a"] == 0);
     assert(cj["op_b"] == 1);
 
-    // Simulation JSON.
     auto sr = arb.simulate({ mkReq(0, 0, 0, 10) }, 5);
     auto sj = arb.toJson(sr);
     assert(sj["hardware_block_count"] == 0);
@@ -345,7 +325,7 @@ static void test_json() {
 }
 
 // ---------------------------------------------------------------------
-// 10. Invalid ctor args and empty input.
+// 8. Invalid ctor args and empty input.
 // ---------------------------------------------------------------------
 static void test_invalid_ctor() {
     auto expect_throw = [](uint32_t n) {

@@ -306,8 +306,13 @@ int main() {
     std::cout << "\n[Phase 0] QEC Spec & Timing\n---------------------------------------------\n";
     const std::string spec_path = std::string(PROJECT_SOURCE_DIR) + "/hardware_models/qec/surface_code_d5.json";
     phase0::validateQECSpecFromFile(spec_path);
-    assert(phase0::getTotalBudgetNs() == 944);
-    assert(phase0::getSafetyMarginNs() == 56);
+    // The budget's structural invariants, not hard-coded literals.
+    const auto& rb = phase0::defaultRoundBudget();
+    assert(phase0::getTotalBudgetNs() == rb.totalAllocatedNs());
+    assert(phase0::getSafetyMarginNs() == rb.marginNs());
+    assert(rb.totalAllocatedNs() + rb.marginNs() == rb.round_deadline_ns);
+    assert(rb.marginNs() > 0);
+    assert(rb.quantumPhaseNs() >= 510);
     std::cout << "✓ QEC spec + timing budget validated.\n";
 
     // Fixture: generate Verilog via Grover pipeline

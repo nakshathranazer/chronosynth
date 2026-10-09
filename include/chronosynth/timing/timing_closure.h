@@ -2,6 +2,7 @@
 #define CHRONOSYNTH_TIMING_TIMING_CLOSURE_H
 
 #include "chronosynth/scheduling/scheduler.h"
+#include "chronosynth/control/pipeline_extractor.h"
 
 #include <cstdint>
 #include <string>
@@ -13,36 +14,19 @@ namespace chronosynth::timing {
 // ---------------------------------------------------------------------
 // Task 33 – Automated timing closure.
 //
-// Input : scheduled ops + clock period T.
-// Output: augmented ops + final pipeline stages + WNS/TNS report.
-//
-// Passes, in order:
-//   1. Logic replication – any op whose fanout exceeds max_fanout gets
-//      (ceil(fanout / max_fanout) - 1) extra copies; consumers are
-//      reassigned round-robin.  New copies share the original's latency,
-//      resource and start time.
-//   2. Register retiming (Leiserson-Saxe-inspired) – move ops out of
-//      over-budget stages into later legal stages.  A move is legal iff
-//      it respects the timing constraint on every incoming and outgoing
-//      edge: stage(u) + ceil(latency_u / T) <= stage(v).
-//   3. Pipeline stage insertion – any stage still exceeding T is split
-//      into ceil(D / T) sub-stages of ceil(D / num_sub) ns each, so
-//      every emitted stage satisfies delay <= T.
-//
-// WNS = min(T - delay_i); TNS = sum of (T - delay_i) for delay_i > T.
+// The stage type used here is control::PipelinedStage.  There is ONE
+// description of a pipeline stage in the codebase; this pass produces
+// the same struct the extractor produces.  The closure pass leaves the
+// wavefront-derived fields (original_wavefront, sub_stage, was_split)
+// at their defaults, because closure-built stages have no source
+// wavefront.
 // ---------------------------------------------------------------------
+using ClosureStage = control::PipelinedStage;
 
 struct ClosureConfig {
     uint64_t clock_period_ns = 100;
     uint32_t max_fanout      = 32;
-    uint32_t max_iterations  = 16;   // retiming iterations cap
-};
-
-struct ClosureStage {
-    uint32_t              stage_index = 0;
-    std::vector<uint64_t> op_ids;
-    uint64_t              delay_ns = 0;
-    int64_t               slack_ns = 0;
+    uint32_t max_iterations  = 16;
 };
 
 struct ClosureMetrics {
@@ -57,7 +41,7 @@ struct ClosureMetrics {
 };
 
 struct ClosureResult {
-    std::vector<scheduling::Operation> ops;   // possibly augmented (replicated)
+    std::vector<scheduling::Operation> ops;
     ClosureMetrics before;
     ClosureMetrics after;
 

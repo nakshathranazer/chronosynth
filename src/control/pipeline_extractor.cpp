@@ -9,6 +9,16 @@
 
 namespace chronosynth::control {
 
+namespace {
+
+// One place that computes slack, so the extractor and the closure pass
+// cannot disagree about the sign convention.
+inline int64_t slackOf(uint64_t delay_ns, uint64_t T) {
+    return static_cast<int64_t>(T) - static_cast<int64_t>(delay_ns);
+}
+
+} // namespace
+
 PipelineExtractor::PipelineExtractor(uint64_t clock_period_ns)
     : clock_period_ns_(clock_period_ns) {
     if (clock_period_ns_ == 0)
@@ -27,8 +37,6 @@ uint64_t PipelineExtractor::computeCriticalPath(
     by_id.reserve(ops.size());
     for (const auto& op : ops) by_id[op.id] = &op;
 
-    // Kahn topological order + longest-path DP.  Iterative: safe for deep
-    // chains that would blow the call stack with a recursive DFS.
     std::unordered_map<uint64_t, uint32_t>             indeg;
     std::unordered_map<uint64_t, std::vector<uint64_t>> succ;
 
@@ -37,7 +45,7 @@ uint64_t PipelineExtractor::computeCriticalPath(
     }
     for (const auto& op : ops) {
         for (uint64_t p : op.predecessors) {
-            if (!by_id.count(p)) continue;         // ignore unknown preds
+            if (!by_id.count(p)) continue;
             succ[p].push_back(op.id);
             ++indeg[op.id];
         }
@@ -90,7 +98,6 @@ PipelinedDesign PipelineExtractor::extract(
         return d;
     }
 
-    // 1. Group ops by scheduled start cycle (start_time_ns / T).
     std::map<uint64_t, std::vector<uint64_t>> by_cycle;
     std::unordered_map<uint64_t, uint64_t>    latency_of;
     latency_of.reserve(ops.size());
@@ -98,17 +105,12 @@ PipelinedDesign PipelineExtractor::extract(
 
     for (const auto& op : ops) {
         auto it = schedule.start_times.find(op.id);
-        if (it == schedule.start_times.end()) continue;   // unscheduled op
+        if (it == schedule.start_times.end()) continue;
         const uint64_t cycle = it->second / clock_period_ns_;
         by_cycle[cycle].push_back(op.id);
     }
     d.num_wavefronts = static_cast<uint32_t>(by_cycle.size());
 
-    // 2. For each wavefront, compute delay = max latency in the wavefront
-    //    and split if it exceeds T.  This is the LS retiming step: with the
-    //    label r(v) = output stage index, splitting a wavefront into
-    //    ceil(D/T) sub-stages is exactly the retiming that reduces every
-    //    stage's delay below T.
     uint32_t stage_idx = 0;
     for (auto& [cycle, ids] : by_cycle) {
         uint64_t D = 0;
@@ -122,7 +124,6 @@ PipelinedDesign PipelineExtractor::extract(
             : static_cast<uint32_t>((D + clock_period_ns_ - 1) / clock_period_ns_);
         if (num_sub == 0) num_sub = 1;
 
-        // ceil(D / num_sub), guaranteed <= T.
         const uint64_t sub_delay = (D == 0) ? 0 : ((D + num_sub - 1) / num_sub);
 
         if (num_sub > 1) ++d.total_splits;
@@ -132,21 +133,19 @@ PipelinedDesign PipelineExtractor::extract(
             st.stage_index        = stage_idx++;
             st.original_wavefront = static_cast<uint32_t>(cycle);
             st.sub_stage          = s;
-            st.op_ids             = ids;
+            if (s == 0) st.op_ids = ids;
             st.stage_delay_ns     = sub_delay;
+            st.slack_ns           = slackOf(sub_delay, clock_period_ns_);
             st.was_split          = (num_sub > 1);
             d.stages.push_back(std::move(st));
         }
     }
     d.num_stages = stage_idx;
 
-    // 3. Total pipeline latency = sum of per-stage delays.
     for (const auto& s : d.stages) d.total_latency_ns += s.stage_delay_ns;
 
-    // 4. Critical path (longest dependency chain).
     d.critical_path_ns = computeCriticalPath(ops);
 
-    // 5. Verify each stage fits the clock (it must, by construction).
     d.meets_clock = true;
     for (const auto& s : d.stages) {
         if (s.stage_delay_ns > clock_period_ns_) {
@@ -184,6 +183,7 @@ nlohmann::json PipelineExtractor::toJson(const PipelinedDesign& d) const {
         js["sub_stage"]          = s.sub_stage;
         js["op_ids"]             = s.op_ids;
         js["stage_delay_ns"]     = s.stage_delay_ns;
+        js["slack_ns"]           = s.slack_ns;
         js["was_split"]          = s.was_split;
         j["stages"].push_back(std::move(js));
     }

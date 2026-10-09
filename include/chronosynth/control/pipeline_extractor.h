@@ -13,35 +13,45 @@ namespace chronosynth::control {
 // ---------------------------------------------------------------------
 // Task 29 – Pipeline extractor.
 //
-// Input:
-//   ops       = the same scheduling::Operation vector that was scheduled
-//   schedule  = the Z3 (or greedy) schedule over those ops
-//   T         = target clock period in ns
+// PipelinedStage is the *single* description of "a group of ops that
+// run together in one clock cycle" used everywhere in the project.
+// Both PipelineExtractor (Task 29) and TimingClosurePass (Task 33)
+// produce and consume it; ClosureStage is a type alias, not a second
+// struct.
 //
-// Output: a linear sequence of PipelineStages, each ≤ T ns, that mirrors
-// the schedule's wavefronts.  A "wavefront" is a set of ops whose
-// scheduled start time falls in the same clock bucket; it becomes one
-// pipeline stage unless its delay exceeds T, in which case it is split
-// into ceil(delay / T) sub-stages of equal delay — the Leiserson-Saxe
-// retiming label r(v) in its simplest (single-wavefront) form.
+// Field semantics
+//   stage_index        0-based position in the output pipeline
+//   op_ids             ops assigned to this stage.  When a wavefront is
+//                      split (see PipelineExtractor::extract), op_ids is
+//                      populated on sub_stage == 0 only; sub-stages 1..N
+//                      are retiming buffers with no ops of their own.
+//   stage_delay_ns     combinational delay through this stage, <= T
+//   slack_ns           T - stage_delay_ns.  Negative means the stage
+//                      overruns the clock.  Set at construction time
+//                      by whichever pass builds the stage.
+//   original_wavefront input scheduled cycle (start_time / T) that this
+//                      stage was derived from.  0 for stages built
+//                      directly by the closure pass (no wavefront).
+//   sub_stage          0-based index within a split wavefront.
+//   was_split          true iff its originating wavefront was split.
 // ---------------------------------------------------------------------
-
 struct PipelinedStage {
-    uint32_t              stage_index;         // 0-based position in output pipeline
-    uint32_t              original_wavefront;  // input scheduled cycle (start_time / T)
-    uint32_t              sub_stage;           // 0-based within a split wavefront
-    std::vector<uint64_t> op_ids;              // ops mapped to this stage
-    uint64_t              stage_delay_ns;      // <= T after splitting
-    bool                  was_split;           // true iff its wavefront was split
+    uint32_t              stage_index         = 0;
+    std::vector<uint64_t> op_ids;
+    uint64_t              stage_delay_ns      = 0;
+    int64_t               slack_ns            = 0;
+    uint32_t              original_wavefront  = 0;
+    uint32_t              sub_stage           = 0;
+    bool                  was_split           = false;
 };
 
 struct PipelinedDesign {
     uint64_t                    clock_period_ns = 0;
-    uint32_t                    num_wavefronts  = 0;  // distinct scheduled cycles
-    uint32_t                    num_stages      = 0;  // output pipeline depth
-    uint32_t                    total_splits    = 0;  // wavefronts that got split
-    uint64_t                    critical_path_ns = 0; // longest dependency chain (DAG)
-    uint64_t                    total_latency_ns = 0; // sum of stage delays
+    uint32_t                    num_wavefronts  = 0;
+    uint32_t                    num_stages      = 0;
+    uint32_t                    total_splits    = 0;
+    uint64_t                    critical_path_ns = 0;
+    uint64_t                    total_latency_ns = 0;
     bool                        meets_clock     = true;
     std::string                 diagnostic;
     std::vector<PipelinedStage> stages;

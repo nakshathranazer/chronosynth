@@ -30,9 +30,10 @@ uint32_t TimingClosurePass::occupancy(uint64_t latency_ns, uint64_t T) {
 
 namespace {
 
-// ---------------------------------------------------------------------
-// Small helpers.
-// ---------------------------------------------------------------------
+inline int64_t slackOf(uint64_t delay_ns, uint64_t T) {
+    return static_cast<int64_t>(T) - static_cast<int64_t>(delay_ns);
+}
+
 struct OpIndex {
     std::unordered_map<uint64_t, std::size_t> by_id;
     const std::vector<scheduling::Operation>* ops = nullptr;
@@ -94,13 +95,11 @@ uint32_t replicateHighFanout(std::vector<scheduling::Operation>& ops,
     uint64_t next_id = 1;
     for (const auto& op : ops) next_id = std::max(next_id, op.id + 1);
 
-    // Snapshot the id list so we don't iterate over newly-created copies.
     std::vector<uint64_t> original_ids;
     original_ids.reserve(ops.size());
     for (const auto& op : ops) original_ids.push_back(op.id);
 
     for (uint64_t orig_id : original_ids) {
-        // Recompute fanout fresh each iteration (later copies change it).
         auto fanout = computeFanout(ops);
 
         auto fit = fanout.find(orig_id);
@@ -110,14 +109,12 @@ uint32_t replicateHighFanout(std::vector<scheduling::Operation>& ops,
 
         const uint32_t num_copies = (F + max_fanout - 1) / max_fanout;
 
-        // Locate original (linear scan; test-scale fine).
         const scheduling::Operation* orig_ptr = nullptr;
         for (const auto& op : ops)
             if (op.id == orig_id) { orig_ptr = &op; break; }
         if (!orig_ptr) continue;
         const scheduling::Operation orig = *orig_ptr;
 
-        // Create copies and collect their ids.
         std::vector<uint64_t> copy_ids;
         copy_ids.push_back(orig_id);
         for (uint32_t c = 1; c < num_copies; ++c) {
@@ -128,15 +125,13 @@ uint32_t replicateHighFanout(std::vector<scheduling::Operation>& ops,
             ++added;
         }
 
-        // Redistribute consumers round-robin.
         uint32_t consumer_idx = 0;
         for (auto& op : ops) {
-            // Skip original and copies themselves (they share orig's preds).
             for (auto& p : op.predecessors) {
                 if (p == orig_id) {
                     p = copy_ids[consumer_idx % num_copies];
                     ++consumer_idx;
-                    break;   // only one entry replaced per op
+                    break;
                 }
             }
         }
@@ -152,8 +147,6 @@ uint32_t replicateHighFanout(std::vector<scheduling::Operation>& ops,
 // ---------------------------------------------------------------------
 namespace {
 
-// Assign each op a stage from its scheduled start time.
-// Copies with the same start time land in the same stage as the original.
 std::unordered_map<uint64_t, uint32_t>
 assignInitialStages(const std::vector<scheduling::Operation>& ops,
                     const scheduling::Schedule& sched,
@@ -163,19 +156,14 @@ assignInitialStages(const std::vector<scheduling::Operation>& ops,
     std::unordered_map<uint64_t, uint32_t> stage_of;
     uint32_t max_stage = 0;
 
-    // For each op in schedule order, assign stage = start_time / T.
-    // Copies have the same scheduled start time as the original.
     std::unordered_map<uint64_t, uint64_t> start_time;
     for (const auto& op : ops) {
         auto it = sched.start_times.find(op.id);
         if (it != sched.start_times.end()) start_time[op.id] = it->second;
     }
 
-    // Copies without explicit start times: inherit from the earliest op
-    // that shares their predecessor pattern (the original).
     for (const auto& op : ops) {
         if (start_time.count(op.id)) continue;
-        // Fallback: earliest pred's start + pred latency.
         uint64_t st = 0;
         for (uint64_t p : op.predecessors) {
             auto pit = start_time.find(p);
@@ -210,7 +198,6 @@ uint64_t stageDelay(const std::vector<scheduling::Operation>& ops,
     return d;
 }
 
-// One legal-move attempt: is op movable from its current stage to target?
 bool isMoveLegal(uint64_t op_id,
                  uint32_t target,
                  const std::vector<scheduling::Operation>& ops,
@@ -222,7 +209,6 @@ bool isMoveLegal(uint64_t op_id,
     const auto& op = ops[by_id.at(op_id)];
     const uint32_t occ = TimingClosurePass::occupancy(op.latency_ns, T);
 
-    // Predecessors must still finish before `target`.
     for (uint64_t p : op.predecessors) {
         if (!by_id.count(p)) continue;
         auto pit = stage_of.find(p);
@@ -231,7 +217,6 @@ bool isMoveLegal(uint64_t op_id,
         const uint32_t p_occ = TimingClosurePass::occupancy(p_op.latency_ns, T);
         if (static_cast<uint32_t>(pit->second) + p_occ > target) return false;
     }
-    // Successors must still start after `target + occ`.
     auto sit = succ.find(op_id);
     if (sit != succ.end()) {
         for (uint64_t s : sit->second) {
@@ -243,8 +228,6 @@ bool isMoveLegal(uint64_t op_id,
     return true;
 }
 
-// Retiming: try to move movable ops out of over-budget stages into
-// under-budget ones, respecting dependency constraints.
 uint32_t retime(std::vector<scheduling::Operation>& ops,
                 std::unordered_map<uint64_t, uint32_t>& stage_of,
                 uint32_t& num_stages,
@@ -261,7 +244,6 @@ uint32_t retime(std::vector<scheduling::Operation>& ops,
     }();
 
     for (; iter < max_iterations; ++iter) {
-        // Compute delays per stage.
         std::vector<uint64_t> delays(num_stages, 0);
         std::vector<std::vector<uint64_t>> in_stage(num_stages);
         for (const auto& op : ops) {
@@ -273,7 +255,6 @@ uint32_t retime(std::vector<scheduling::Operation>& ops,
             in_stage[s].push_back(op.id);
         }
 
-        // Find worst violating stage.
         int worst_k = -1;
         uint64_t worst_d = 0;
         for (uint32_t k = 0; k < num_stages; ++k) {
@@ -282,9 +263,8 @@ uint32_t retime(std::vector<scheduling::Operation>& ops,
                 worst_k = static_cast<int>(k);
             }
         }
-        if (worst_k < 0) break;    // no violations left
+        if (worst_k < 0) break;
 
-        // Sort ops in that stage by latency descending (move the worst first).
         auto& ids = in_stage[worst_k];
         std::sort(ids.begin(), ids.end(), [&](uint64_t a, uint64_t b) {
             return ops[by_id[a]].latency_ns > ops[by_id[b]].latency_ns;
@@ -294,24 +274,17 @@ uint32_t retime(std::vector<scheduling::Operation>& ops,
         bool moved = false;
 
         for (uint64_t op_id : ids) {
-            // An op whose own latency exceeds T can never fit any stage;
-            // moving it just creates an empty stage that then gets split
-            // by insertStages() as well, inflating the stage count.  Leave
-            // it where it is — insertStages() will split correctly.
             if (ops[by_id[op_id]].latency_ns > T) continue;
             for (uint32_t target = worst_k + 1; target <= num_stages; ++target) {
                 if (!isMoveLegal(op_id, target, ops, by_id, succ, stage_of, T))
                     continue;
 
-                // Destination delay after receiving the op.
                 const uint64_t op_lat = ops[by_id[op_id]].latency_ns;
                 if (target < num_stages) {
                     const uint64_t new_dst = std::max(delays[target], op_lat);
-                    // Disallow creating a new violation in a currently-good stage.
                     if (new_dst > T && delays[target] <= T) continue;
                 }
 
-                // Move.
                 stage_of[op_id] = target;
                 if (target >= num_stages) {
                     num_stages = target + 1;
@@ -322,13 +295,12 @@ uint32_t retime(std::vector<scheduling::Operation>& ops,
             }
             if (moved) break;
         }
-        if (!moved) break;    // no op can be moved
+        if (!moved) break;
     }
     iterations_run_out = iter;
     return moves;
 }
 
-// Stage insertion: split any stage whose delay exceeds T.
 uint32_t insertStages(std::vector<ClosureStage>& out_stages,
                       const std::vector<scheduling::Operation>& ops,
                       const std::unordered_map<uint64_t, uint32_t>& stage_of,
@@ -348,20 +320,20 @@ uint32_t insertStages(std::vector<ClosureStage>& out_stages,
 
         if (D <= T) {
             ClosureStage st;
-            st.stage_index = cur++;
-            st.op_ids      = ids;
-            st.delay_ns    = D;
-            st.slack_ns    = static_cast<int64_t>(T) - static_cast<int64_t>(D);
+            st.stage_index    = cur++;
+            st.op_ids         = ids;
+            st.stage_delay_ns = D;
+            st.slack_ns       = slackOf(D, T);
             out_stages.push_back(std::move(st));
         } else {
             const uint32_t num_sub = static_cast<uint32_t>((D + T - 1) / T);
             const uint64_t sub_d   = (D + num_sub - 1) / num_sub;
             for (uint32_t s = 0; s < num_sub; ++s) {
                 ClosureStage st;
-                st.stage_index = cur++;
-                st.op_ids      = ids;
-                st.delay_ns    = sub_d;
-                st.slack_ns    = static_cast<int64_t>(T) - static_cast<int64_t>(sub_d);
+                st.stage_index    = cur++;
+                st.op_ids         = ids;
+                st.stage_delay_ns = sub_d;
+                st.slack_ns       = slackOf(sub_d, T);
                 out_stages.push_back(std::move(st));
             }
             inserted += (num_sub - 1);
@@ -388,7 +360,7 @@ ClosureMetrics computeMetrics(const std::vector<ClosureStage>& stages,
     int64_t wns = INT64_MAX;
     int64_t tns = 0;
     for (const auto& s : stages) {
-        m.total_delay_ns += s.delay_ns;
+        m.total_delay_ns += s.stage_delay_ns;
         if (s.slack_ns < wns) wns = s.slack_ns;
         if (s.slack_ns < 0) {
             tns += s.slack_ns;
@@ -434,9 +406,8 @@ ClosureResult TimingClosurePass::run(
                     if (op.id == id) { d = std::max(d, op.latency_ns); break; }
                 }
             }
-            st.delay_ns = d;
-            st.slack_ns = static_cast<int64_t>(cfg_.clock_period_ns)
-                        - static_cast<int64_t>(d);
+            st.stage_delay_ns = d;
+            st.slack_ns       = slackOf(d, cfg_.clock_period_ns);
             base_stages.push_back(std::move(st));
         }
         r.before = computeMetrics(base_stages, cfg_.clock_period_ns);
@@ -493,6 +464,10 @@ ClosureResult TimingClosurePass::run(
 
 // ---------------------------------------------------------------------
 // JSON export.
+//
+// The C++ field is now `stage_delay_ns`, but the JSON key stays
+// `delay_ns` for wire-format compatibility with anything already
+// consuming this output.
 // ---------------------------------------------------------------------
 nlohmann::json TimingClosurePass::toJson(const ClosureResult& r) const {
     auto stages_json = [](const std::vector<ClosureStage>& ss) {
@@ -501,7 +476,7 @@ nlohmann::json TimingClosurePass::toJson(const ClosureResult& r) const {
             arr.push_back({
                 {"stage_index", s.stage_index},
                 {"op_ids",      s.op_ids},
-                {"delay_ns",    s.delay_ns},
+                {"delay_ns",    s.stage_delay_ns},
                 {"slack_ns",    s.slack_ns}
             });
         }

@@ -128,10 +128,27 @@ std::vector<ResourceRequest> requestsFromSchedule(
     const scheduling::Schedule& sched,
     const std::unordered_map<std::string, uint32_t>& resource_to_channel);
 
-// Emit SystemVerilog for the bitmask-based hardware arbiter.
-//   * channel_busy[N-1:0] register
-//   * priority encoder over (req & ~channel_busy)
-//   * defensive conflict_stall = |(req & channel_busy)
+// ---------------------------------------------------------------------
+// SystemVerilog emission.
+//
+// There is ONE description of the arbiter logic, emitted by
+// emitBusyMaskArbiterBodySV().  It is a sequence of statements that
+// reference these signals, which the *caller* must declare in the
+// enclosing module scope with matching widths:
+//
+//     logic [N-1:0] req;             // one bit per channel
+//     logic [N-1:0] release;         // pulse to free a granted channel
+//     logic [N-1:0] channel_busy;    // register; held while granted
+//     logic [N-1:0] grant;           // one-hot; set by the encoder
+//     logic         conflict_stall;  // 1 if req overlaps channel_busy
+//     logic [N-1:0] eligible;        // scratch; req & ~channel_busy
+//
+// emitBusyMaskArbiterSV() wraps that body in a self-contained module,
+// so the standalone-arbiter and inline-in-another-module cases share
+// the same logic exactly.
+// ---------------------------------------------------------------------
+std::string emitBusyMaskArbiterBodySV(uint32_t num_channels);
+
 std::string emitBusyMaskArbiterSV(uint32_t num_channels,
                                   const std::string& module_prefix = "chronosynth");
 

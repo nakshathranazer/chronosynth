@@ -35,7 +35,6 @@ bool ChannelBusyMask::isBusy(uint32_t channel) const {
 int ChannelBusyMask::findFirstFree(uint32_t from) const {
     if (from >= NUM_CHANNELS) return -1;
     const uint64_t free_bits = ~bits_;
-    // Mask off bits below `from`.
     const uint64_t mask = (from == 0)
                         ? ~uint64_t{0}
                         : (~uint64_t{0} << from);
@@ -47,7 +46,6 @@ int ChannelBusyMask::findFirstFree(uint32_t from) const {
 int ChannelBusyMask::findLastFree(uint32_t from) const {
     if (from >= NUM_CHANNELS) from = NUM_CHANNELS - 1;
     const uint64_t free_bits = ~bits_;
-    // Keep only bits [0, from].
     const uint64_t mask = (from == NUM_CHANNELS - 1)
                         ? ~uint64_t{0}
                         : ((uint64_t{1} << (from + 1)) - 1);
@@ -92,7 +90,6 @@ ConflictReport ResourceArbitrator::validateSchedule(
 {
     ConflictReport rep;
 
-    // Single-request sanity: channel in range, positive duration.
     for (const auto& r : reqs) {
         if (r.channel >= num_channels_) {
             rep.has_conflict = true;
@@ -115,7 +112,6 @@ ConflictReport ResourceArbitrator::validateSchedule(
         }
     }
 
-    // Pairwise overlap check on the same channel.
     for (std::size_t i = 0; i < reqs.size(); ++i) {
         for (std::size_t j = i + 1; j < reqs.size(); ++j) {
             if (reqs[i].channel != reqs[j].channel) continue;
@@ -158,7 +154,6 @@ SimulationReport ResourceArbitrator::simulate(
     if (T == 0)
         throw std::invalid_argument("ResourceArbitrator::simulate: T must be > 0");
 
-    // Sort requests by (requested_at, op_id) for determinism.
     std::sort(reqs.begin(), reqs.end(),
               [](const ResourceRequest& a, const ResourceRequest& b) {
                   if (a.start_time_ns != b.start_time_ns)
@@ -166,8 +161,6 @@ SimulationReport ResourceArbitrator::simulate(
                   return a.op_id < b.op_id;
               });
 
-    // release[c] = 0 means channel c is free; otherwise it is the ns
-    // at which the in-flight grant ends.
     std::vector<uint64_t> release(num_channels_, 0);
 
     struct Attempt {
@@ -180,7 +173,6 @@ SimulationReport ResourceArbitrator::simulate(
     for (std::size_t i = 0; i < reqs.size(); ++i)
         pending.push_back({i, reqs[i].start_time_ns, false});
 
-    // Guard against pathological input.
     const std::size_t max_iter = reqs.size() * 256 + 4096;
     std::size_t iter = 0;
 
@@ -190,7 +182,6 @@ SimulationReport ResourceArbitrator::simulate(
             break;
         }
 
-        // Pick the earliest ready_at (ties by op_id).
         std::size_t best = 0;
         for (std::size_t k = 1; k < pending.size(); ++k) {
             const auto& pk = pending[k];
@@ -205,10 +196,9 @@ SimulationReport ResourceArbitrator::simulate(
         pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(best));
 
         const auto& req = reqs[a.idx];
-        if (req.channel >= num_channels_) continue;   // hard reject
+        if (req.channel >= num_channels_) continue;
 
         if (release[req.channel] > a.ready_at) {
-            // HW defensive path: busy flag is set, refuse this tick.
             rep.hardware_block_count++;
             const uint64_t next = release[req.channel];
             const uint64_t aligned = ((next + T - 1) / T) * T;
@@ -262,9 +252,6 @@ nlohmann::json ResourceArbitrator::toJson(const SimulationReport& r) const {
     return j;
 }
 
-// ---------------------------------------------------------------------
-// Bridge from Operation/Schedule to ResourceRequest.
-// ---------------------------------------------------------------------
 std::vector<ResourceRequest> requestsFromSchedule(
     const std::vector<scheduling::Operation>& ops,
     const scheduling::Schedule& sched,
@@ -283,7 +270,7 @@ std::vector<ResourceRequest> requestsFromSchedule(
                 + "' not mapped to a channel");
 
         auto sit = sched.start_times.find(op.id);
-        if (sit == sched.start_times.end()) continue;   // unscheduled
+        if (sit == sched.start_times.end()) continue;
 
         ResourceRequest r;
         r.op_id         = op.id;
@@ -297,7 +284,37 @@ std::vector<ResourceRequest> requestsFromSchedule(
 
 // ---------------------------------------------------------------------
 // SystemVerilog emission.
+//
+// ONE description of the arbiter logic, shared by the standalone module
+// emitter and by any other module that needs an embedded arbiter.
 // ---------------------------------------------------------------------
+std::string emitBusyMaskArbiterBodySV(uint32_t num_channels)
+{
+    if (num_channels == 0 || num_channels > ChannelBusyMask::NUM_CHANNELS)
+        throw std::invalid_argument(
+            "emitBusyMaskArbiterBodySV: num_channels must be in [1, 64]");
+
+    std::ostringstream os;
+    os << "  // Eligible = requested but not already busy.\n";
+    os << "  assign eligible       = req & ~channel_busy;\n";
+    os << "  // Hardware refuses to grant any channel whose busy bit is set,\n";
+    os << "  // even if the compiler scheduled a request there.\n";
+    os << "  assign conflict_stall = |(req & channel_busy);\n";
+    os << "  // Priority encoder over eligible (lowest index wins).\n";
+    os << "  always_comb begin\n";
+    os << "    grant = '0;\n";
+    for (uint32_t k = 0; k < num_channels; ++k) {
+        os << "    " << (k == 0 ? "if      " : "else if ")
+           << "(eligible[" << k << "]) grant[" << k << "] = 1'b1;\n";
+    }
+    os << "  end\n";
+    os << "  always_ff @(posedge clk or negedge rst_n) begin\n";
+    os << "    if (!rst_n) channel_busy <= '0;\n";
+    os << "    else        channel_busy <= (channel_busy | grant) & ~release;\n";
+    os << "  end\n";
+    return os.str();
+}
+
 std::string emitBusyMaskArbiterSV(uint32_t num_channels,
                                   const std::string& module_prefix)
 {
@@ -328,28 +345,8 @@ std::string emitBusyMaskArbiterSV(uint32_t num_channels,
     os << "  output logic [NUM_CHANNELS-1:0] grant,\n";
     os << "  output logic                    conflict_stall\n";
     os << ");\n";
-    os << "  logic [NUM_CHANNELS-1:0] busy_q;\n";
     os << "  logic [NUM_CHANNELS-1:0] eligible;\n";
-    os << "  assign eligible     = req & ~busy_q;\n";
-    os << "  assign channel_busy = busy_q;\n";
-    os << "  // Hardware refuses to grant any channel whose busy bit is set,\n";
-    os << "  // even if the compiler scheduled a request there.\n";
-    os << "  assign conflict_stall = |(req & busy_q);\n";
-    os << "  // Priority encoder over eligible (lowest index wins).\n";
-    os << "  always_comb begin\n";
-    os << "    grant = '0;\n";
-    for (uint32_t k = 0; k < num_channels; ++k) {
-        os << "    " << (k == 0 ? "if      " : "else if ")
-           << "(eligible[" << k << "]) grant[" << k << "] = 1'b1;\n";
-    }
-    os << "  end\n";
-    os << "  always_ff @(posedge clk or negedge rst_n) begin\n";
-    os << "    if (!rst_n) begin\n";
-    os << "      busy_q <= '0;\n";
-    os << "    end else begin\n";
-    os << "      busy_q <= (busy_q | grant) & ~release;\n";
-    os << "    end\n";
-    os << "  end\n";
+    os << emitBusyMaskArbiterBodySV(num_channels);
     os << "endmodule\n\n";
     return os.str();
 }
