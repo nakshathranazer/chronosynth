@@ -1,5 +1,29 @@
-// ChronoDialect.td – fixed: added ExpectOp, corrected StringAttr -> StrAttr,
-// and added mnemonic to all AttrDefs.
+// =====================================================================
+// ChronoDialect.td  --  DOCUMENTATION / VALIDATION ONLY
+// =====================================================================
+//
+// This file is NOT the build source of truth for the Chrono dialect.
+// The C++ op definitions, verifiers, and builders used by the compiler
+// live in:
+//
+//     include/chronosynth/Dialect/ChronoOps.h
+//
+// which is what src/Dialect/ChronoDialect.cpp includes.
+//
+// This .td is kept because:
+//   * tests/unit/cpp/test_chrono_dialect.cpp runs `mlir-tblgen` over it
+//     as a cheap syntax/schema sanity check on the op/attr surface.
+//   * It is a compact, tool-readable summary of the dialect.
+//
+// If you add or change an op:
+//   1. Edit ChronoOps.h  (the real definition).
+//   2. Mirror the change here so mlir-tblgen stays green.
+//   3. Update src/Dialect/ChronoDialect.cpp's addOperations<> list.
+//
+// Do NOT generate C++ from this file at build time; the build does not
+// depend on it and mixing a generated surface with the hand-written
+// ChronoOps.h would give two competing sources of truth.
+// =====================================================================
 #ifndef CHRONO_DIALECT_TD
 #define CHRONO_DIALECT_TD
 

@@ -1,3 +1,26 @@
+// =====================================================================
+// ChronoOps.h  --  BUILD SOURCE OF TRUTH for the Chrono dialect ops.
+// =====================================================================
+//
+// This header defines the Chrono ops' C++ classes, builders, parsers,
+// printers, and verifiers.  src/Dialect/ChronoDialect.cpp registers
+// exactly the ops declared here.
+//
+// It is deliberately hand-written (not generated from ChronoDialect.td)
+// because the Chrono ops need custom verifiers that TableGen would only
+// express as extra C++ anyway, and because ChronoOps.h is also consumed
+// by MLIRToXAG.cpp through ChronoDialect.h.
+//
+// ChronoDialect.td is a parallel, documentation/validation-only summary
+// of the same surface.  If you add or change an op:
+//   1. Edit this file.
+//   2. Mirror the change in ChronoDialect.td so mlir-tblgen stays green.
+//   3. Add the op to ChronoDialect::ChronoDialect()'s addOperations<>.
+//
+// Do not generate a second set of op classes from the .td; two
+// competing sources of truth for the dialect surface is exactly what
+// this comment exists to prevent.
+// =====================================================================
 #pragma once
 
 #include "mlir/IR/OpDefinition.h"
