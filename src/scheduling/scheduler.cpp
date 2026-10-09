@@ -7,6 +7,55 @@
 #include <algorithm>
 #include <memory>
 
+namespace {
+
+// ---------------------------------------------------------------------
+// Unsat-core extraction.
+//
+// z3::optimize does not support unsat_core(), even with the option set.
+// On UNSAT we re-run the *same* constraint set through a z3::solver,
+// wrapping each constraint in (assumption => constraint) so that Z3 can
+// return the minimal subset of assumptions that is inconsistent.  The
+// tag attached to each constraint is what gets reported.
+// ---------------------------------------------------------------------
+std::string extractUnsatCore(
+    z3::context& c,
+    const std::vector<std::pair<std::string, z3::expr>>& constraints)
+{
+    z3::solver s(c);
+    s.set("unsat_core", true);
+
+    z3::expr_vector assumptions(c);
+    std::unordered_map<std::string, std::string> name_to_tag;
+
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+        const std::string name = "__c" + std::to_string(i);
+        z3::expr act = c.bool_const(name.c_str());
+        s.add(z3::implies(act, constraints[i].second));
+        assumptions.push_back(act);
+        name_to_tag[name] = constraints[i].first;
+    }
+
+    if (s.check(assumptions) != z3::unsat) {
+        return "Unsat: solver reported infeasible but no core could be "
+               "extracted on re-check.";
+    }
+
+    z3::expr_vector core = s.unsat_core();
+    std::ostringstream os;
+    os << "Unsat core (" << core.size() << " constraint"
+       << (core.size() == 1 ? "" : "s") << "): ";
+    for (unsigned i = 0; i < core.size(); ++i) {
+        const std::string sym = core[i].decl().name().str();
+        auto it = name_to_tag.find(sym);
+        if (i) os << ", ";
+        os << (it != name_to_tag.end() ? it->second : sym);
+    }
+    return os.str();
+}
+
+} // namespace
+
 namespace chronosynth::scheduling {
 
 Schedule Scheduler::schedule(const std::vector<Operation>& ops,
@@ -18,26 +67,31 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
     for (const auto& op : ops)
         t.emplace(op.id, c.int_const(("t_" + std::to_string(op.id)).c_str()));
 
-    // Constraint collection (optional, for unsat core)
+    // Constraint collection (tagged, for the unsat core).
     std::vector<std::pair<std::string, z3::expr>> constraints;
 
     // start >= 0
     for (const auto& op : ops)
-        constraints.push_back({"start_nonneg", t.at(op.id) >= 0});
+        constraints.push_back({"start_nonneg(op" + std::to_string(op.id) + ")",
+                               t.at(op.id) >= 0});
 
     // precedence
     for (const auto& op : ops) {
         for (auto pred : op.predecessors) {
             uint64_t pred_latency = 0;
             for (const auto& o : ops) if (o.id == pred) { pred_latency = o.latency_ns; break; }
-            constraints.push_back({"precedence", t.at(op.id) >= t.at(pred) + static_cast<int>(pred_latency)});
+            constraints.push_back({"precedence(op" + std::to_string(op.id)
+                                   + "<-op" + std::to_string(pred) + ")",
+                                   t.at(op.id) >= t.at(pred) + static_cast<int>(pred_latency)});
         }
     }
 
     // deadlines
     for (const auto& op : ops)
         if (op.deadline_ns.has_value())
-            constraints.push_back({"deadline", t.at(op.id) + static_cast<int>(op.latency_ns) <= static_cast<int>(op.deadline_ns.value())});
+            constraints.push_back({"deadline(op" + std::to_string(op.id) + ")",
+                                   t.at(op.id) + static_cast<int>(op.latency_ns)
+                                       <= static_cast<int>(op.deadline_ns.value())});
 
     // memory port conflicts (always mutual exclusion)
     std::map<std::string, std::vector<uint64_t>> mem_ops;
@@ -50,24 +104,33 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
                 z3::expr_vector vec(c);
                 vec.push_back(t.at(a) + static_cast<int>(la) <= t.at(b));
                 vec.push_back(t.at(b) + static_cast<int>(lb) <= t.at(a));
-                constraints.push_back({"memory_conflict", z3::mk_or(vec)});
+                constraints.push_back({"memory_conflict(op" + std::to_string(a)
+                                       + ",op" + std::to_string(b)
+                                       + ",port=" + port + ")",
+                                       z3::mk_or(vec)});
             }
     }
 
     // jitter
     for (const auto& op : ops)
         if (op.jitter_ns.has_value())
-            constraints.push_back({"jitter", t.at(op.id) % static_cast<int>(op.jitter_ns.value()) == 0});
+            constraints.push_back({"jitter(op" + std::to_string(op.id) + ")",
+                                   t.at(op.id) % static_cast<int>(op.jitter_ns.value()) == 0});
 
     // makespan variable and objective
     z3::expr M = c.int_const("M");
     for (const auto& op : ops)
-        constraints.push_back({"makespan", M >= t.at(op.id) + static_cast<int>(op.latency_ns)});
+        constraints.push_back({"makespan(op" + std::to_string(op.id) + ")",
+                               M >= t.at(op.id) + static_cast<int>(op.latency_ns)});
     opt.minimize(M);
 
-    // Add all initial constraints
+    // Add all initial constraints to the optimizer.
     for (const auto& [tag, expr] : constraints)
         opt.add(expr);
+
+    // Track every constraint ever added, including capacity ones, so the
+    // unsat core on the capacity-enforcement path is meaningful.
+    std::vector<std::pair<std::string, z3::expr>> all_constraints = constraints;
 
     Schedule sched;
     std::unique_ptr<z3::model> model;   // pointer, to avoid default constructor issue
@@ -83,7 +146,7 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
     } else {
         sched.feasible = false;
         sched.diagnostic = (res == z3::unsat)
-            ? "Unsat: Scheduling constraints cannot be satisfied (Resource conflict or deadline violation)"
+            ? extractUnsatCore(c, constraints)
             : "Solver error.";
         return sched;
     }
@@ -119,7 +182,13 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
                             z3::expr_vector vec(c);
                             vec.push_back(t.at(a) + static_cast<int>(lat_a) <= t.at(b));
                             vec.push_back(t.at(b) + static_cast<int>(lat_b) <= t.at(a));
-                            opt.add(z3::mk_or(vec));
+                            z3::expr conflict_expr = z3::mk_or(vec);
+                            opt.add(conflict_expr);
+                            all_constraints.push_back(
+                                {"capacity(op" + std::to_string(a)
+                                 + ",op" + std::to_string(b)
+                                 + ",res=" + res + ")",
+                                 conflict_expr});
                             capacity_ok = false;
                         }
                     }
@@ -153,7 +222,13 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
                                 z3::expr_vector vec(c);
                                 vec.push_back(t.at(a) + static_cast<int>(la) <= t.at(b));
                                 vec.push_back(t.at(b) + static_cast<int>(lb) <= t.at(a));
-                                opt.add(z3::mk_or(vec));
+                                z3::expr conflict_expr = z3::mk_or(vec);
+                                opt.add(conflict_expr);
+                                all_constraints.push_back(
+                                    {"capacity(op" + std::to_string(a)
+                                     + ",op" + std::to_string(b)
+                                     + ",res=" + res + ")",
+                                     conflict_expr});
                             }
                         }
                         capacity_ok = false;
@@ -166,7 +241,9 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
             res = opt.check();
             if (res != z3::sat) {
                 sched.feasible = false;
-                sched.diagnostic = "Unsat after capacity constraints.";
+                sched.diagnostic = (res == z3::unsat)
+                    ? extractUnsatCore(c, all_constraints)
+                    : "Unsat after capacity constraints (solver error).";
                 return sched;
             }
             model = std::make_unique<z3::model>(opt.get_model());

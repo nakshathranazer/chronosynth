@@ -228,10 +228,14 @@ static void test_fsm_overflow_during_isr() {
     ctl.step(true, false, {}, fifo);       // enter ISR
 
     // Push one extra per ISR cycle; should be dropped.
+    // Cycle 1: still in ISR_ENTER, no pop yet -> push drops.
     ctl.step(false, true, mkEntry(0xDEAD, 99), fifo);
-    ctl.step(false, true, mkEntry(0xDEAD, 99), fifo);
+    assert(fifo.stats().drops == 1);
 
-    assert(fifo.stats().drops == 2);
+    // Cycle 2: ISR_FETCH pops, then push succeeds.
+    ctl.step(false, true, mkEntry(0xBEEF, 100), fifo);
+    assert(fifo.stats().drops == 1);
+    assert(fifo.occupancy() == fifo.capacity());
     std::cout << "[OK] FSM: FIFO overflow while ISR running counted as drops.\n";
 }
 

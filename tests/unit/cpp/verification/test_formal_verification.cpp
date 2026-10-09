@@ -406,8 +406,15 @@ static void test_yosys_equiv_mismatch() {
     auto r = fv.runEquivSimple(dut, golden, "dut_or", "golden_and");
     assert(r.status == PropertyStatus::FAIL);
     assert(r.exit_code != 0);
-    assert(r.stdout_text.find("Equivalence check failed") != std::string::npos ||
-           r.stderr_text.find("Equivalence check failed") != std::string::npos);
+    // Yosys phrasing varies between versions: older releases print
+    // "Equivalence check failed", newer ones print "unproven $equiv
+    // cells" (or a close variant).  Accept any of them.
+    const bool said_fail =
+        r.stdout_text.find("Equivalence check failed") != std::string::npos ||
+        r.stderr_text.find("Equivalence check failed") != std::string::npos ||
+        r.stdout_text.find("unproven")                  != std::string::npos ||
+        r.stderr_text.find("unproven")                  != std::string::npos;
+    assert(said_fail);
     std::cout << "[OK] Yosys equiv FAIL: differing RTL correctly rejected.\n";
 }
 

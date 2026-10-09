@@ -53,7 +53,15 @@ std::vector<ClassicalRegion> RegionDetector::detectRegions(const std::vector<Gat
             deadline = arithmetic_deadline_ns_;
         }
         
-        // Estimate ancilla qubits: for now, assume a simple heuristic (input_qubits/2)
+        // Ancilla estimate for reversible oracle networks.
+        //
+        // Model: each Toffoli-level primitive in a Bennett-style
+        // reversible construction needs one ancilla target, and typical
+        // synthesis pipelines pack two input qubits per Toffoli target.
+        // That gives ceil(n/2).  This is a design-time estimate -- a real
+        // synthesis pass would compute the exact number from the
+        // decomposed Toffoli network; region detection runs earlier than
+        // that pass, so it can only give a bound.
         uint64_t ancilla = (num_input_qubits + 1) / 2;
         
         // Collect qubit indices

@@ -140,6 +140,16 @@ public:
       return op->emitOpError() << "chrono.send: expects exactly one data operand";
     if (!op->getAttrOfType<mlir::SymbolRefAttr>("target"))
       return op->emitOpError() << "chrono.send: missing required 'target' symbol reference";
+    // Task 19: the decoder is a first-class citizen in the IR.  Every send
+    // must declare its latency envelope so the scheduler can place it.
+    if (!op->getAttrOfType<mlir::IntegerAttr>("latency"))
+      return op->emitOpError()
+             << "chrono.send: missing required 'latency' integer attribute "
+                "(ns the transfer occupies the link, e.g. 10)";
+    if (!op->getAttrOfType<mlir::IntegerAttr>("deadline"))
+      return op->emitOpError()
+             << "chrono.send: missing required 'deadline' integer attribute "
+                "(ns by which the transfer must complete, e.g. 850)";
     return mlir::success();
   }
 };
@@ -163,6 +173,16 @@ public:
       return op->emitOpError() << "chrono.expect: requires at least one qubit operand";
     if (op->getNumResults() != 1)
       return op->emitOpError() << "chrono.expect: expects exactly one result";
+    // Task 19: symmetric with chrono.send -- the decoder's response must be
+    // bracketed by an explicit latency and deadline.
+    if (!op->getAttrOfType<mlir::IntegerAttr>("latency"))
+      return op->emitOpError()
+             << "chrono.expect: missing required 'latency' integer attribute "
+                "(decoder latency in ns, e.g. 600)";
+    if (!op->getAttrOfType<mlir::IntegerAttr>("deadline"))
+      return op->emitOpError()
+             << "chrono.expect: missing required 'deadline' integer attribute "
+                "(round deadline in ns, e.g. 850)";
     return mlir::success();
   }
 };

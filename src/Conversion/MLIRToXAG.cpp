@@ -43,11 +43,39 @@ void MLIRToXAGPass::runOnOperation() {
         }
     }
 
+    // Pre-create a primary input for every block argument, in block-
+    // argument order.  Otherwise a PI is created lazily the first time it
+    // is referenced, which permutes the PI numbering relative to the
+    // source network and breaks truth-table equivalence checks even when
+    // the circuits are logically identical.
+    module->walk([&](mlir::Block* block) {
+        for (auto arg : block->getArguments()) {
+            if (!value_to_signal.count(arg))
+                value_to_signal[arg] = xag.create_pi();
+        }
+    });
+
     module->walk([&](Operation* op) {
         auto opName = op->getName().getStringRef();
         bool isXor = (opName == "chrono.xag_xor" || opName == "arith.xori");
         bool isAnd = (opName == "chrono.xag_and" || opName == "arith.andi");
         bool isParallel = (opName == "chrono.parallel");
+
+        // arith.constant: record the signal so later ops that consume it
+        // (e.g. the arith.xori-with-true pattern used to negate a
+        // complemented fanin) find it in value_to_signal.  Without this,
+        // the XOR/AND operand lookup fails with "Unhandled operand".
+        if (opName == "arith.constant") {
+            bool value = false;
+            if (auto b = op->getAttrOfType<mlir::BoolAttr>("value"))
+                value = b.getValue();
+            else if (auto i = op->getAttrOfType<mlir::IntegerAttr>("value"))
+                value = i.getInt() != 0;
+            auto sig = value ? xag.get_constant(true) : xag.get_constant(false);
+            for (auto res : op->getResults())
+                value_to_signal[res] = sig;
+            return;
+        }
 
         if (isXor || isAnd) {
             SmallVector<mockturtle::xag_network::signal> fanins;
@@ -111,10 +139,24 @@ void MLIRToXAGPass::runOnOperation() {
         }
     });
 
-    // Also add any other values that have no uses
+    // Add any *gate* result that has no users as an implicit PO.  Skip
+    // ops whose result is not a signal: in particular an arith.constant
+    // false (emitted for the XAG constant-false node) has an unused
+    // result and would otherwise become a spurious always-zero PO,
+    // giving the lowered network two outputs where the original had
+    // one and failing the equivalence check immediately.
     module->walk([&](Operation* op) {
+        const auto name = op->getName().getStringRef();
+        if (name == "arith.constant" ||
+            name == "func.constant"  ||
+            name == "func.return"    ||
+            name == "func.call"      ||
+            name == "func.func") {
+            return;
+        }
         for (auto res : op->getResults()) {
-            if (res.use_empty() && std::find(outputs.begin(), outputs.end(), res) == outputs.end())
+            if (res.use_empty() &&
+                std::find(outputs.begin(), outputs.end(), res) == outputs.end())
                 outputs.push_back(res);
         }
     });

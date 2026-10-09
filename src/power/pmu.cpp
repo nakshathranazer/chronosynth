@@ -190,18 +190,17 @@ PmuDecision PowerManagementUnit::evaluate(ThermalSensor&           thermal,
     if (target == current_) {
         hysteresis_counter_ = 0;
         pending_            = current_;
-    } else if (target == pending_) {
-        if (hysteresis_counter_ < cfg_.hysteresis_samples)
-            ++hysteresis_counter_;
+    } else {
+        if (target != pending_) {
+            pending_            = target;
+            hysteresis_counter_ = 0;
+        }
+        ++hysteresis_counter_;
         if (hysteresis_counter_ >= cfg_.hysteresis_samples) {
             current_            = target;
             hysteresis_counter_ = 0;
             pending_            = current_;
         }
-    } else {
-        // Target changed before the pending level could commit -> restart.
-        pending_            = target;
-        hysteresis_counter_ = 1;
     }
 
     d.hysteresis_held = (current_ != target);

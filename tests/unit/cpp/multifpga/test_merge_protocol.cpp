@@ -22,6 +22,9 @@ int main() {
     sys.addLink(FPGAId::Decoder,    FPGAId::Controller, 10);
     sys.addLink(FPGAId::Extra0,     FPGAId::Controller, 10);
     sys.addLink(FPGAId::Controller, FPGAId::Extra0, 10);
+    // Needed by the per-home-FPGA test below: a cluster whose home is
+    // Decoder and whose remote endpoint is Extra0 requires this link.
+    sys.addLink(FPGAId::Extra0,     FPGAId::Decoder, 10);
 
     std::vector<scheduling::Operation> ops = {
         {0, 50, "dsp0", std::nullopt, std::nullopt, std::nullopt, {}, "DIGITAL"},

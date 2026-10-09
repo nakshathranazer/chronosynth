@@ -294,6 +294,11 @@ uint32_t retime(std::vector<scheduling::Operation>& ops,
         bool moved = false;
 
         for (uint64_t op_id : ids) {
+            // An op whose own latency exceeds T can never fit any stage;
+            // moving it just creates an empty stage that then gets split
+            // by insertStages() as well, inflating the stage count.  Leave
+            // it where it is — insertStages() will split correctly.
+            if (ops[by_id[op_id]].latency_ns > T) continue;
             for (uint32_t target = worst_k + 1; target <= num_stages; ++target) {
                 if (!isMoveLegal(op_id, target, ops, by_id, succ, stage_of, T))
                     continue;
@@ -414,8 +419,26 @@ ClosureResult TimingClosurePass::run(
                                                  cfg_.clock_period_ns,
                                                  baseline_stages);
         std::vector<ClosureStage> base_stages;
-        insertStages(base_stages, ops_in, stage_of_base,
-                     baseline_stages, cfg_.clock_period_ns);
+        base_stages.reserve(baseline_stages);
+        for (uint32_t k = 0; k < baseline_stages; ++k) {
+            ClosureStage st;
+            st.stage_index = k;
+            for (const auto& op : ops_in) {
+                auto it = stage_of_base.find(op.id);
+                if (it != stage_of_base.end() && it->second == k)
+                    st.op_ids.push_back(op.id);
+            }
+            uint64_t d = 0;
+            for (uint64_t id : st.op_ids) {
+                for (const auto& op : ops_in) {
+                    if (op.id == id) { d = std::max(d, op.latency_ns); break; }
+                }
+            }
+            st.delay_ns = d;
+            st.slack_ns = static_cast<int64_t>(cfg_.clock_period_ns)
+                        - static_cast<int64_t>(d);
+            base_stages.push_back(std::move(st));
+        }
         r.before = computeMetrics(base_stages, cfg_.clock_period_ns);
     }
 

@@ -178,25 +178,50 @@ EnforceResult PulseConstraintChecker::enforce(
         return (it == r.start_times_ps.end()) ? 0ULL : it->second;
     };
 
-    // 2. Align each group to its earliest member.
+    // 2. Align each group to a start that is simultaneously
+    //    (a) no later than the earliest member's scheduled start, and
+    //    (b) no earlier than any member's dependency-required start.
+    //
+    //    Aligning purely to the earliest member is wrong when a member
+    //    has a predecessor: the subsequent dependency pass would push it
+    //    back past the aligned point, leaving the group misaligned and
+    //    the "after" report showing an alignment violation.  Taking the
+    //    max of the earliest start and each member's required start
+    //    produces a value that satisfies both constraints at once.
     for (const auto& g : groups) {
-        // Gather members with a known start.
         std::vector<uint64_t> present;
-        uint64_t lo = UINT64_MAX;
+        uint64_t earliest_scheduled = UINT64_MAX;   // min over members
+        uint64_t required            = 0;           // max dependency bound
+
         for (uint64_t op_id : g.op_ids) {
-            if (!r.start_times_ps.count(op_id)) continue;
+            auto sit = r.start_times_ps.find(op_id);
+            if (sit == r.start_times_ps.end()) continue;
             present.push_back(op_id);
-            lo = std::min(lo, r.start_times_ps[op_id]);
+            earliest_scheduled = std::min(earliest_scheduled, sit->second);
+
+            auto oit = ix.by_id.find(op_id);
+            if (oit == ix.by_id.end()) continue;
+            for (uint64_t p : oit->second->predecessors) {
+                auto pit = ix.by_id.find(p);
+                if (pit == ix.by_id.end()) continue;
+                auto psit = r.start_times_ps.find(p);
+                if (psit == r.start_times_ps.end()) continue;
+                const uint64_t p_end = psit->second + op_latency_ps(*pit->second);
+                if (p_end > required) required = p_end;
+            }
         }
         if (present.size() < 2) continue;
+
+        const uint64_t aligned = std::max(earliest_scheduled, required);
 
         bool group_moved = false;
         for (uint64_t op_id : present) {
             const uint64_t cur = r.start_times_ps[op_id];
-            if (cur == lo) continue;
-            const uint64_t delta = cur - lo;
+            if (cur == aligned) continue;
+            const uint64_t delta = (cur > aligned) ? (cur - aligned)
+                                                   : (aligned - cur);
             r.max_alignment_delta_ps = std::max(r.max_alignment_delta_ps, delta);
-            r.start_times_ps[op_id] = lo;
+            r.start_times_ps[op_id] = aligned;
             group_moved = true;
         }
         if (group_moved) ++r.alignments_snapped;

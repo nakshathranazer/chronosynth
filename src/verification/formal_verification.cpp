@@ -459,9 +459,17 @@ EquivResult FormalVerifier::runEquivSimple(
     result.stdout_text = out.stdout_text;
     result.stderr_text = out.stderr_text;
 
+    // Yosys has emitted several different phrasings for a failed
+    // equivalence across versions.  Match any of them, on either stream.
+    auto says = [&](const char* needle) {
+        return out.stdout_text.find(needle) != std::string::npos ||
+               out.stderr_text.find(needle) != std::string::npos;
+    };
     const bool equivalent_failure =
-        out.stdout_text.find("Equivalence check failed") != std::string::npos ||
-        out.stderr_text.find("Equivalence check failed") != std::string::npos;
+        says("Equivalence check failed") ||
+        says("unproven $equiv cells")    ||
+        says("unproven $equiv cell")     ||
+        says("Found unproven");
 
     if (out.exit_code == 0) {
         result.status     = PropertyStatus::PASS;

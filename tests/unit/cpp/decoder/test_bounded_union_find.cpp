@@ -32,7 +32,12 @@ static void test_rejection_leaves_components_disjoint() {
     assert(uf.unite(1, 2).outcome == UniteOutcome::RejectedMaxSize);
     assert(uf.find(0) == uf.find(1));
     assert(uf.find(0) != uf.find(2));
-    assert(uf.find(2) == uf.find(3));
+    assert(uf.find(0) != uf.find(3));
+    // 2 and 3 are separate singletons — the rejected merge must not have
+    // pulled them together either.
+    assert(uf.find(2) != uf.find(3));
+    assert(uf.find(2) == 2);
+    assert(uf.find(3) == 3);
     std::cout << "[OK] rejection leaves clusters disjoint.\n";
 }
 

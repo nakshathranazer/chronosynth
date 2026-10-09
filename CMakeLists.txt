@@ -1,5 +1,19 @@
 cmake_minimum_required(VERSION 3.15)
 project(chronosynth_minimal LANGUAGES CXX)
+# -------------------------------------------------------------------
+# Assert guard: this project's unit tests use <cassert>.  CMake's
+# Release-family build types add -DNDEBUG, which compiles every
+# assert() out and turns the test suite into a pile of no-ops that
+# silently "pass".  Refuse to configure that way unless the caller
+# explicitly opts in.
+# -------------------------------------------------------------------
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT CHRONOSYNTH_ALLOW_RELEASE_TESTS)
+    message(FATAL_ERROR
+        "Release builds strip asserts, disabling the unit-test suite. "
+        "Use -DCMAKE_BUILD_TYPE=Debug (or set "
+        "-DCHRONOSYNTH_ALLOW_RELEASE_TESTS=ON to opt in).")
+endif()
+
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -87,7 +101,7 @@ target_compile_definitions(test_qec_schedule_parser PRIVATE PROJECT_SOURCE_DIR="
 add_executable(test_timing_budget tests/unit/cpp/test_timing_budget.cpp src/phase0/timing_budget.cpp)
 
 # Task 4
-add_executable(test_continuous_measurement tests/unit/cpp/test_continuous_measurement.cpp src/phase0/continuous_measurement.cpp)
+add_executable(test_continuous_measurement tests/unit/cpp/test_continuous_measurement.cpp src/phase0/continuous_measurement.cpp src/phase0/chronolr_stabilizer.cpp)
 
 # Task 5
 add_executable(test_chronolr_stabilizer tests/unit/cpp/test_chronolr_stabilizer.cpp src/phase0/chronolr_stabilizer.cpp)
@@ -662,3 +676,44 @@ target_compile_definitions(test_pulse_constraints PRIVATE
     YOSYS_BINARY_PATH="${YOSYS_BINARY}"
 )
 add_test(NAME test_pulse_constraints COMMAND test_pulse_constraints)
+
+# ---------- Full end-to-end integration test (all project claims) ----------
+add_executable(test_chronosynth_e2e_full
+    tests/unit/cpp/test_chronosynth_e2e_full.cpp
+    src/phase0/qec_validator.cpp
+    src/phase0/timing_budget.cpp
+    src/qec_schedule_parser.cpp
+)
+target_include_directories(test_chronosynth_e2e_full PRIVATE
+    include ${MOCKTURTLE_INCLUDE_DIR} ${KITTY_INCLUDE_DIR})
+target_link_libraries(test_chronosynth_e2e_full PRIVATE
+    chronosynth_scheduler
+    chronosynth_greedy
+    chronosynth_xag_opt
+    chronosynth_xag_ff
+    chronosynth_control
+    chronosynth_fpga_model
+    chronosynth_decoder_pipeline
+    chronosynth_decoder_types
+    chronosynth_decoder_doc
+    chronosynth_multifpga
+    chronosynth_merge_protocol
+    nlohmann_json::nlohmann_json
+    ${Z3_LIBRARIES}
+)
+target_compile_definitions(test_chronosynth_e2e_full PRIVATE
+    FMT_HEADER_ONLY
+    PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)
+if(CHRONOSYNTH_USE_MLIR)
+    target_link_libraries(test_chronosynth_e2e_full PRIVATE
+        chronosynth_dialect
+        chronosynth_conversion
+        MLIRArithDialect
+    )
+    target_compile_options(test_chronosynth_e2e_full PRIVATE -fno-rtti)
+    target_compile_definitions(test_chronosynth_e2e_full PRIVATE
+        CHRONOSYNTH_USE_MLIR)
+endif()
+add_test(NAME test_chronosynth_e2e_full COMMAND test_chronosynth_e2e_full
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})

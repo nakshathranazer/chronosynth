@@ -166,7 +166,7 @@ static void test_struct_widths_are_concrete() {
     auto sv = gen.generate();
     // Find the typedef block.
     size_t t0 = sv.find("typedef struct packed");
-    size_t t1 = sv.find("endmodule", t0);   // end of typedefs before first module
+    size_t t1 = sv.find("\nmodule ", t0);   // first module after the typedefs
     std::string typedefs = sv.substr(t0, t1 - t0);
     assert(!contains(typedefs, "ADDR_WIDTH"));
     assert(!contains(typedefs, "DATA_WIDTH"));

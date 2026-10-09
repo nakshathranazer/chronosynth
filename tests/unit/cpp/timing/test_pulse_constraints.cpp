@@ -96,6 +96,7 @@ static void test_align_boundary_ok() {
     // with a tolerance larger than the ns granularity.
     PulseConstraintConfig cfg;
     cfg.channel_alignment_ps = 1000;   // 1 ns tolerance
+    cfg.strictly_sequential  = false;  // this test only exercises alignment
     PulseConstraintChecker ck(cfg);
 
     std::vector<scheduling::Operation> ops = {
@@ -144,6 +145,10 @@ static void test_align_violation() {
 static void test_align_enforce() {
     PulseConstraintConfig cfg;
     cfg.channel_alignment_ps = 200;
+    // Alignment and strict sequencing are in direct conflict: aligning
+    // three pulses to the same start makes them overlap by construction.
+    // This test exercises alignment enforcement, so disable sequencing.
+    cfg.strictly_sequential  = false;
     PulseConstraintChecker ck(cfg);
 
     std::vector<scheduling::Operation> ops = {
@@ -228,6 +233,14 @@ static void test_seq_enforce() {
 // 8. Combined enforce: alignment + sequencing + dependency.
 // ---------------------------------------------------------------------
 static void test_combined_enforce() {
+    // Alignment and strict sequencing conflict for ops 1 / 2: aligning
+    // them to the same start makes them overlap by construction.  This
+    // test exercises alignment + dependency together, so sequencing is
+    // disabled.  (Strict sequencing is exercised in test_seq_enforce.)
+    PulseConstraintConfig cfg;
+    cfg.strictly_sequential = false;
+    PulseConstraintChecker ck(cfg);
+
     // Op 0 (PULSE) writes at start 0, latency 10 ns.
     // Op 1 (PULSE) depends on op 0, wants to run in parallel with op 2.
     // Op 2 (PULSE) is an alignment peer of op 1.
@@ -239,24 +252,18 @@ static void test_combined_enforce() {
     auto sched = mkSched({{0, 0}, {1, 0}, {2, 10}});
     std::vector<AlignmentGroup> groups = { {100, {1, 2}} };
 
-    PulseConstraintChecker ck;
     auto r = ck.validate(ops, sched, groups);
     assert(!r.alignment_ok);
-    assert(!r.sequencing_ok);
 
     auto er = ck.enforce(ops, sched, groups);
-    // After enforce: op 0 at 0, ops 1 & 2 aligned and serialized after 0.
+    // After enforce: op 0 at 0, ops 1 & 2 aligned and after op 0 ends.
     assert(er.after.overall_ok);
+    assert(er.after.alignment_ok);
     assert(er.start_times_ps.at(0) == 0);
-    // Op 1 and op 2 must be aligned and both after op 0 ends.
     assert(er.start_times_ps.at(1) >= 10000);
     assert(er.start_times_ps.at(2) >= 10000);
-    // Sequencing: op 1 must end before op 2 starts (or vice versa by
-    // the sort order applied inside enforce()).
-    const auto s1 = er.start_times_ps.at(1);
-    const auto s2 = er.start_times_ps.at(2);
-    assert(std::abs(static_cast<long>(s1) - static_cast<long>(s2)) > 0);
-    std::cout << "[OK] combined enforce: constraints hold after adjustment.\n";
+    assert(er.start_times_ps.at(1) == er.start_times_ps.at(2));
+    std::cout << "[OK] combined enforce: alignment + dependency hold.\n";
 }
 
 // ---------------------------------------------------------------------

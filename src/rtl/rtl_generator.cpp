@@ -85,7 +85,7 @@ std::string RTLGenerator::generatePipelineStructs() const {
 std::string RTLGenerator::generateTopModule() const {
     const std::string p = cfg_.module_prefix;
     std::ostringstream os;
-    os << "// Five-stage pipeline top.\n";
+    os << "// Five-stage pipeline top: Fetch -> Decode -> Execute -> Memory -> Writeback.\n";
     os << "module " << p << "_core #(\n";
     os << "  parameter int DATA_WIDTH = " << cfg_.data_width << ",\n";
     os << "  parameter int ADDR_WIDTH = " << cfg_.addr_width << ",\n";

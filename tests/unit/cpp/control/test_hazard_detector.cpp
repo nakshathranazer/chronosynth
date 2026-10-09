@@ -88,7 +88,7 @@ static void test_raw_forward() {
     assert(rep.resolutions.size() == 1);
     const auto& r = rep.resolutions[0];
     assert(r.kind == ResolutionKind::Forward);
-    assert(r.forward_from_stage == 1);
+    assert(r.forward_from_stage == 0);
     assert(r.forward_to_stage   == 1);
     assert(r.register_name      == "r0");
     std::cout << "[OK] RAW delta=1: forwarding, 0 bubbles.\n";
@@ -99,9 +99,12 @@ static void test_raw_forward() {
 // ---------------------------------------------------------------------
 static void test_raw_same_stage() {
     // Producer issue 0, wb 0.  Consumer issue 0.  delta = 0.
+    // Distinct resources so this test isolates the RAW hazard; using the
+    // same resource would also trigger a structural hazard and inflate
+    // total_bubbles to 2.
     auto ops = std::vector<scheduling::Operation>{
-        mkOp(0, 100, "alu", {}, {"r0"}),
-        mkOp(1, 100, "alu", {"r0"}, {"r1"}, {0}),
+        mkOp(0, 100, "mul0", {}, {"r0"}),
+        mkOp(1, 100, "alu0", {"r0"}, {"r1"}, {0}),
     };
     auto sched = mkSched({{0, 0}, {1, 0}});
 

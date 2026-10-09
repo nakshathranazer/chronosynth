@@ -214,7 +214,18 @@ static mlir::func::FuncOp xagToChronoModule(mlir::ModuleOp module,
     std::vector<mlir::Value> poVals;
     oracle_xag.foreach_po([&](auto s) {
         mlir::Value v = nodeValue.at(oracle_xag.get_node(s));
-        assert(!oracle_xag.is_complemented(s) && "complemented PO not handled");
+        if (oracle_xag.is_complemented(s)) {
+            // The Grover pipeline is randomised; the PO may be inverted.
+            // Mirror the fanin-complement handling: XOR with true.
+            mlir::Value trueC = builder.create<mlir::arith::ConstantOp>(
+                mlir::UnknownLoc::get(builder.getContext()),
+                builder.getBoolAttr(true));
+            mlir::OperationState notState(
+                mlir::UnknownLoc::get(builder.getContext()), "arith.xori");
+            notState.addOperands({v, trueC});
+            notState.addTypes(i1Type);
+            v = builder.create(notState)->getResult(0);
+        }
         poVals.push_back(v);
     });
     assert(poVals.size() == 1 && "expected single-output oracle");
