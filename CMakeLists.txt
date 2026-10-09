@@ -760,3 +760,32 @@ target_compile_definitions(test_fpga_backend PRIVATE
 )
 add_test(NAME test_fpga_backend COMMAND test_fpga_backend)
 
+
+# ---------- Task 40: automated FPGA toolchain integration ----------
+#
+# Yosys is required (located near the top of this file).  nextpnr-
+# ice40 and icetime are OPTIONAL: FPGAToolchain detects their absence
+# and reports a MISSING ToolRun, not a build or test failure.  This
+# keeps the project usable on machines with only Yosys installed.
+add_library(chronosynth_toolchain STATIC
+    src/toolchain/fpga_toolchain.cpp
+)
+target_include_directories(chronosynth_toolchain PUBLIC include)
+target_link_libraries(chronosynth_toolchain PUBLIC
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_fpga_toolchain
+    tests/unit/cpp/toolchain/test_fpga_toolchain.cpp
+)
+target_include_directories(test_fpga_toolchain PRIVATE include)
+target_link_libraries(test_fpga_toolchain PRIVATE chronosynth_toolchain)
+target_compile_definitions(test_fpga_toolchain PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}"
+)
+add_test(NAME test_fpga_toolchain COMMAND test_fpga_toolchain)
+
+# CLI used by tools/run_fpga_toolchain.sh and tools/validate_fpga.py.
+add_executable(fpga_toolchain_cli tools/fpga_toolchain_cli.cpp)
+target_include_directories(fpga_toolchain_cli PRIVATE include)
+target_link_libraries(fpga_toolchain_cli PRIVATE chronosynth_toolchain)
