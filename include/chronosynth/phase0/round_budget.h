@@ -3,6 +3,39 @@
 
 #include <cstdint>
 
+// ---------------------------------------------------------------------
+// Historical note (added during Task 3 review).
+//
+// An earlier draft of the phase plan called for a budget of:
+//
+//   measure_capture 138 / syndrome_extraction 192 /
+//   decoder_execution 425 / correction_calculation 95 /
+//   pulse_generation 94
+//
+// = 944 ns, 56 ns margin.
+//
+// Those numbers were superseded by the values below because the
+// *concrete* implementations on both sides moved:
+//
+//   * buildStabilizerRound(5) produces 510 ns of quantum work
+//     (prep 50 + cx_x 200 + cx_z 200 + measure 50 + send 10), so the
+//     plan's 138+192=330 ns "quantum phase" allocation could not hold
+//     once the CX sweeps were made strictly sequential.  The 10 ns of
+//     slack inside the 520 ns quantum budget is deliberate.
+//
+//   * DecoderPipeline::analyze() with the default 7-stage pipeline
+//     comes to 308 cycles x 1 ns/cycle = 308 ns, not the plan's 425 ns.
+//
+// The net effect is 998 ns allocated, 2 ns margin.  The static_asserts
+// at the bottom of this file enforce that the five allocations fit
+// inside `round_deadline_ns` and that the quantum-phase allocation is
+// at least as large as the concrete StabilizerRound (510 ns).
+//
+// If the plan and the code disagree again, the code is the source of
+// truth — the plan's numbers were intent, these numbers are what the
+// implementation actually produces.
+// ---------------------------------------------------------------------
+
 namespace chronosynth::phase0 {
 
 // ---------------------------------------------------------------------

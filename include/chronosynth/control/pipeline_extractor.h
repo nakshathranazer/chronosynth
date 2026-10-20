@@ -35,6 +35,24 @@ namespace chronosynth::control {
 //   sub_stage          0-based index within a split wavefront.
 //   was_split          true iff its originating wavefront was split.
 // ---------------------------------------------------------------------
+//
+// NOTE ON RETIMING (added during Task 29 review):
+//
+// This class handles the *first half* of pointer 29's description —
+// grouping concurrent ops per scheduled cycle and splitting wavefronts
+// that exceed the clock period into multiple sub-stages.
+//
+// The *second half* — Leiserson-Saxe-style register retiming, i.e.
+// moving operations across stage boundaries to reduce per-stage delay —
+// lives in chronosynth::timing::TimingClosurePass
+// (src/timing/timing_closure.cpp), which operates on the same
+// PipelinedStage representation.
+//
+// A caller that wants the full "extractor + retiming" flow should run
+// PipelineExtractor::extract() first, then feed the resulting schedule
+// into TimingClosurePass::run().  Neither step alone satisfies the
+// plan's pointer 29 end-to-end.
+// ---------------------------------------------------------------------
 struct PipelinedStage {
     uint32_t              stage_index         = 0;
     std::vector<uint64_t> op_ids;
