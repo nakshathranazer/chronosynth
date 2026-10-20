@@ -1,5 +1,7 @@
 #include "chronosynth/scheduling/scheduler.h"
 #include <z3++.h>
+#include <cctype>
+#include <set>
 #include <sstream>
 #include <map>
 #include <unordered_map>
@@ -8,6 +10,8 @@
 #include <memory>
 
 namespace {
+
+using chronosynth::scheduling::Operation;
 
 // ---------------------------------------------------------------------
 // Unsat-core extraction.
@@ -20,7 +24,8 @@ namespace {
 // ---------------------------------------------------------------------
 std::string extractUnsatCore(
     z3::context& c,
-    const std::vector<std::pair<std::string, z3::expr>>& constraints)
+    const std::vector<std::pair<std::string, z3::expr>>& constraints,
+    const std::vector<Operation>& ops)
 {
     z3::solver s(c);
     s.set("unsat_core", true);
@@ -50,6 +55,59 @@ std::string extractUnsatCore(
         auto it = name_to_tag.find(sym);
         if (i) os << ", ";
         os << (it != name_to_tag.end() ? it->second : sym);
+    }
+
+    // Prose: list every op that appears in the core with its latency
+    // and deadline, so the caller can immediately see WHY the
+    // constraint is tight.  For example "op4: latency=15 ns,
+    // deadline=20 ns" makes it obvious that even a start-at-0 op has
+    // only 5 ns of slack, and that if it depends on anything the
+    // chain is infeasible.
+    std::set<uint64_t> op_ids_in_core;
+    for (unsigned i = 0; i < core.size(); ++i) {
+        const std::string sym = core[i].decl().name().str();
+        auto it = name_to_tag.find(sym);
+        const std::string& tag = (it != name_to_tag.end()) ? it->second : sym;
+        std::size_t pos = 0;
+        while ((pos = tag.find("op", pos)) != std::string::npos) {
+            std::size_t start = pos + 2;
+            std::size_t end   = start;
+            while (end < tag.size() &&
+                   std::isdigit(static_cast<unsigned char>(tag[end]))) {
+                ++end;
+            }
+            if (end > start) {
+                try {
+                    op_ids_in_core.insert(
+                        std::stoull(tag.substr(start, end - start)));
+                } catch (...) {}
+            }
+            pos = end;
+        }
+    }
+    if (!op_ids_in_core.empty()) {
+        os << "\n  Op context:";
+        for (const auto& op : ops) {
+            if (!op_ids_in_core.count(op.id)) continue;
+            os << "\n    op" << op.id
+               << ": latency=" << op.latency_ns << " ns";
+            if (op.deadline_ns.has_value()) {
+                os << ", deadline=" << op.deadline_ns.value() << " ns";
+                if (op.latency_ns > op.deadline_ns.value()) {
+                    os << "  <-- latency alone exceeds deadline";
+                }
+            } else {
+                os << ", no deadline";
+            }
+            if (!op.predecessors.empty()) {
+                os << ", preds={";
+                for (std::size_t k = 0; k < op.predecessors.size(); ++k) {
+                    if (k) os << ",";
+                    os << "op" << op.predecessors[k];
+                }
+                os << "}";
+            }
+        }
     }
     return os.str();
 }
@@ -146,7 +204,7 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
     } else {
         sched.feasible = false;
         sched.diagnostic = (res == z3::unsat)
-            ? extractUnsatCore(c, constraints)
+            ? extractUnsatCore(c, constraints, ops)
             : "Solver error.";
         return sched;
     }
@@ -242,7 +300,7 @@ Schedule Scheduler::schedule(const std::vector<Operation>& ops,
             if (res != z3::sat) {
                 sched.feasible = false;
                 sched.diagnostic = (res == z3::unsat)
-                    ? extractUnsatCore(c, all_constraints)
+                    ? extractUnsatCore(c, all_constraints, ops)
                     : "Unsat after capacity constraints (solver error).";
                 return sched;
             }
