@@ -3,13 +3,15 @@
 #
 # Usage:
 #   run_fpga_toolchain.sh <source_sv> <top_module>
-#                         [--min-freq MHZ] [--max-luts N] [--work-dir DIR]
+#                         [--min-freq[-mhz] MHZ]
+#                         [--max-lut[s] N]
+#                         [--require-fully-verified] [--quiet]
+#                         [--work-dir DIR]
 #
 # Exit status:
 #   0  toolchain ok and all requested thresholds met
 #   1  a tool that ran failed, or a threshold was missed
-#   2  invocation error (missing CLI, missing source file, bad args)
-
+#   2  invocation error (missing CLI, bad args)
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,17 +29,25 @@ if [[ $# -lt 2 ]]; then
     exit 2
 fi
 
-# Forward --min-freq / --max-luts to the Python validator by parsing
-# them out here, and pass everything else to the CLI.
+# Normalise aliases to the canonical CLI flag names before forwarding.
 CLI_ARGS=("$1" "$2")
 PY_ARGS=()
 shift 2
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --min-freq|--max-luts)
-            PY_ARGS+=("$1" "$2")
-            CLI_ARGS+=("$1" "$2")
+        --min-freq|--min-freq-mhz)
+            PY_ARGS+=("--min-freq" "$2")
+            CLI_ARGS+=("--min-freq" "$2")
             shift 2
+            ;;
+        --max-luts|--max-lut)
+            PY_ARGS+=("--max-luts" "$2")
+            CLI_ARGS+=("--max-luts" "$2")
+            shift 2
+            ;;
+        --require-fully-verified|--quiet)
+            PY_ARGS+=("$1")
+            shift
             ;;
         *)
             CLI_ARGS+=("$1")
@@ -50,14 +60,23 @@ REPORT="$(mktemp -t chronosynth_toolchain_report.XXXXXX.json)"
 trap 'rm -f "${REPORT}"' EXIT
 
 echo "running toolchain..."
+CLI_RC=0
 "${CLI}" "${CLI_ARGS[@]}" > "${REPORT}" || CLI_RC=$?
-CLI_RC="${CLI_RC:-0}"
 
 echo
-python3 "${DIR}/validate_fpga.py" "${REPORT}" "${PY_ARGS[@]}" || PY_RC=$?
-PY_RC="${PY_RC:-0}"
+PY_RC=0
+if [[ ${#PY_ARGS[@]} -gt 0 ]]; then
+    python3 "${DIR}/validate_fpga.py" "${REPORT}" "${PY_ARGS[@]}" || PY_RC=$?
+else
+    python3 "${DIR}/validate_fpga.py" "${REPORT}" || PY_RC=$?
+fi
 
-# Either non-zero is a failure of the overall run.
+# CLI exit code 2 means "bad invocation" — propagate as such, not as
+# a threshold failure.
+if [[ "${CLI_RC}" -eq 2 ]]; then
+    echo "error: fpga_toolchain_cli rejected its arguments" >&2
+    exit 2
+fi
 if [[ "${CLI_RC}" -ne 0 || "${PY_RC}" -ne 0 ]]; then
     exit 1
 fi

@@ -789,3 +789,11 @@ add_test(NAME test_fpga_toolchain COMMAND test_fpga_toolchain)
 add_executable(fpga_toolchain_cli tools/fpga_toolchain_cli.cpp)
 target_include_directories(fpga_toolchain_cli PRIVATE include)
 target_link_libraries(fpga_toolchain_cli PRIVATE chronosynth_toolchain)
+
+# ---------- Python validator test ----------
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME test_validate_fpga
+             COMMAND Python3::Interpreter
+                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/python/test_validate_fpga.py)
+endif()

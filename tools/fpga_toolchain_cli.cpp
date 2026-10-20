@@ -20,7 +20,8 @@ int main(int argc, char** argv) {
     if (argc < 3) {
         std::cerr << "usage: " << argv[0]
                   << " <source_sv> <top_module>"
-                     " [--min-freq MHZ] [--max-luts N] [--work-dir DIR]\n";
+                     " [--min-freq[-mhz] MHZ] [--max-lut[s] N]"
+                     " [--work-dir DIR]\n";
         return 2;
     }
 
@@ -30,13 +31,13 @@ int main(int argc, char** argv) {
 
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--min-freq" && i + 1 < argc) {
+        if ((a == "--min-freq" || a == "--min-freq-mhz") && i + 1 < argc) {
             try { cfg.min_freq_mhz = std::stod(argv[++i]); }
-            catch (...) { std::cerr << "bad --min-freq\n"; return 2; }
-        } else if (a == "--max-luts" && i + 1 < argc) {
+            catch (...) { std::cerr << "bad " << a << "\n"; return 2; }
+        } else if ((a == "--max-luts" || a == "--max-lut") && i + 1 < argc) {
             try { cfg.max_lut_count =
                       static_cast<uint32_t>(std::stoul(argv[++i])); }
-            catch (...) { std::cerr << "bad --max-luts\n"; return 2; }
+            catch (...) { std::cerr << "bad " << a << "\n"; return 2; }
         } else if (a == "--work-dir" && i + 1 < argc) {
             cfg.work_dir = argv[++i];
         } else {

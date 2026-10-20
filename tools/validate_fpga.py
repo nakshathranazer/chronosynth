@@ -5,23 +5,25 @@ Reads the output of `fpga_toolchain_cli` (or any file written by
 chronosynth::toolchain::FPGAToolchain::toJson) and checks:
 
   * Yosys ran and reported a nonzero LUT count.
-  * nextpnr, if present, reported a LUT count (post-P&R).
-  * icetime, if present, reported a max frequency.
-  * Optional thresholds from the command line are met:
-      --min-freq MHZ    fail if max_freq_mhz < MHZ
-      --max-luts N      fail if lut_count > N
+  * Optional thresholds:
+      --min-freq-mhz MHZ    fail if max_freq_mhz < MHZ
+      --max-lut N           fail if lut_count > N
+      --require-fully-verified
+                            fail if report.fully_verified is false
+    If no CLI threshold is given but the report's config carries
+    min_freq_mhz / max_lut_count, those are used as defaults.
 
 Missing optional tools (nextpnr-ice40, icetime) are reported but do
-not fail the script: those tools are not required for the project
-to build, and their absence is an environment property, not a
-design failure.
+not fail the script unless --require-fully-verified is passed.
+
+Legacy aliases --min-freq / --max-luts are accepted so that older
+invocations keep working.
 
 Exit status:
   0  all requested checks passed
   1  one or more checks failed
   2  report missing or malformed
 """
-
 from __future__ import annotations
 
 import argparse
@@ -31,14 +33,21 @@ from pathlib import Path
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("report", type=Path,
                    help="JSON file produced by fpga_toolchain_cli")
-    p.add_argument("--min-freq", type=float, default=None,
+    p.add_argument("--min-freq", "--min-freq-mhz", dest="min_freq",
+                   type=float, default=None,
                    help="minimum acceptable max frequency in MHz")
-    p.add_argument("--max-luts", type=int, default=None,
+    p.add_argument("--max-luts", "--max-lut", dest="max_luts",
+                   type=int, default=None,
                    help="maximum acceptable LUT count")
+    p.add_argument("--require-fully-verified", action="store_true",
+                   help="fail if report.fully_verified is false")
+    p.add_argument("--quiet", action="store_true",
+                   help="suppress PASS lines; failures still print")
     return p.parse_args()
 
 
@@ -57,84 +66,111 @@ def main() -> int:
     args = parse_args()
     rep = load_report(args.report)
 
-    runs     = rep.get("runs", [])
-    metrics  = rep.get("metrics", {})
-    diags    = rep.get("diagnostics", [])
+    runs    = rep.get("runs", [])
+    metrics = rep.get("metrics", {})
+    diags   = rep.get("diagnostics", [])
+    cfg     = rep.get("config", {}) or {}
 
-    # ---------- Tool status summary ----------
-    print("Tool status:")
-    yosys_ok = False
-    for r in runs:
-        tool   = r.get("tool", "?")
-        status = r.get("status", "?")
-        note   = r.get("diagnostic", "")
-        line = f"  {tool:20s} {status:8s}"
-        if note:
-            line += f"  ({note})"
-        print(line)
-        if tool.endswith("yosys") or tool == "yosys":
-            yosys_ok = (status == "OK")
+    # Report-config defaults; explicit CLI flags win.
+    min_freq = args.min_freq
+    if min_freq is None and "min_freq_mhz" in cfg:
+        min_freq = float(cfg["min_freq_mhz"])
+    max_luts = args.max_luts
+    if max_luts is None and "max_lut_count" in cfg:
+        max_luts = int(cfg["max_lut_count"])
 
-    print("\nMetrics:")
-    for k in ("yosys_lut_count", "yosys_ff_count", "yosys_io_count",
-              "pnr_lut_count", "max_freq_mhz", "critical_path_ns"):
-        print(f"  {k:20s} {metrics.get(k)}")
+    if not args.quiet:
+        print("Tool status:")
+        for r in runs:
+            tool   = r.get("tool", "?")
+            status = r.get("status", "?")
+            note   = r.get("diagnostic", "")
+            line = f"  {tool:20s} {status:8s}"
+            if note:
+                line += f"  ({note})"
+            print(line)
+        print("\nMetrics:")
+        for k in ("yosys_lut_count", "yosys_ff_count", "yosys_io_count",
+                  "pnr_lut_count", "max_freq_mhz", "critical_path_ns"):
+            print(f"  {k:20s} {metrics.get(k)}")
+        print()
 
-    # ---------- Required: Yosys must have run ----------
+    passes   = []
     failures = []
-    if not yosys_ok:
-        failures.append("Yosys did not run successfully")
 
-    yosys_luts = metrics.get("yosys_lut_count", 0) or 0
-    if yosys_ok and yosys_luts == 0:
-        failures.append("Yosys reported 0 LUTs (design may be empty "
-                        "or the stat block was not parsed)")
+    # Yosys is required.
+    yosys_status = None
+    for r in runs:
+        if r.get("tool") == "yosys":
+            yosys_status = r.get("status")
+            break
+    if yosys_status != "OK":
+        failures.append(f"Yosys did not run successfully (status={yosys_status})")
 
-    # ---------- Thresholds ----------
-    # Use nextpnr's LUT count if available, else Yosys's.
-    lut_count = metrics.get("pnr_lut_count", 0) or yosys_luts
+    # Fail only when *neither* Yosys nor nextpnr produced a LUT
+    # count.  A Yosys run whose stat parser missed the block (e.g. a
+    # Yosys version that did not emit design.json) should not fail
+    # the report if nextpnr subsequently reported LUTs — nextpnr's
+    # count is post-P&R and authoritative.
+    yosys_luts = int(metrics.get("yosys_lut_count", 0) or 0)
+    pnr_luts   = int(metrics.get("pnr_lut_count", 0) or 0)
+    if yosys_status == "OK" and yosys_luts == 0 and pnr_luts == 0:
+        failures.append(
+            "no LUT count from Yosys or nextpnr; "
+            "design may be empty or the stat parsers failed")
 
-    if args.max_luts is not None:
+    # LUT budget: prefer nextpnr, fall back to Yosys.
+    lut_count = pnr_luts or yosys_luts
+
+    if max_luts is not None:
         if lut_count == 0:
-            failures.append(f"--max-luts {args.max_luts} requested "
-                            f"but no LUT count was produced")
-        elif lut_count > args.max_luts:
-            failures.append(f"LUT count {lut_count} > limit {args.max_luts}")
+            failures.append(
+                f"--max-lut {max_luts} requested but no LUT count "
+                f"was produced")
+        elif lut_count > max_luts:
+            failures.append(f"lut_count {lut_count} > threshold {max_luts}")
         else:
-            print(f"\nLUT budget: {lut_count} <= {args.max_luts} (OK)")
+            passes.append(f"lut_count {lut_count} <= threshold {max_luts}")
 
-    if args.min_freq is not None:
-        max_freq = metrics.get("max_freq_mhz", 0.0) or 0.0
-        if max_freq <= 0.0:
-            failures.append(f"--min-freq {args.min_freq} requested "
-                            f"but icetime did not produce a max frequency "
-                            f"(nextpnr and icetime both required)")
-        elif max_freq < args.min_freq:
-            failures.append(f"max frequency {max_freq:.2f} MHz "
-                            f"< target {args.min_freq:.2f} MHz")
+    if min_freq is not None:
+        freq = float(metrics.get("max_freq_mhz", 0.0) or 0.0)
+        if freq <= 0.0:
+            failures.append(
+                f"--min-freq-mhz {min_freq} requested but icetime did "
+                f"not produce a max frequency (nextpnr and icetime "
+                f"both required)")
+        elif freq < min_freq:
+            failures.append(
+                f"max_freq_mhz {freq:.3f} < threshold {min_freq:.3f}")
         else:
-            print(f"Frequency:  {max_freq:.2f} MHz >= "
-                  f"{args.min_freq:.2f} MHz (OK)")
+            passes.append(
+                f"max_freq_mhz {freq:.3f} >= threshold {min_freq:.3f}")
 
-    # ---------- Diagnostics echo ----------
-    if diags:
+    if args.require_fully_verified and not rep.get("fully_verified", False):
+        failures.append(
+            "report.fully_verified is false "
+            "(at least one optional tool did not run)")
+
+    if not args.quiet:
+        for s in passes:
+            print(f"PASS: {s}")
+    for s in failures:
+        print(f"FAIL: {s}", file=sys.stderr)
+
+    if diags and not args.quiet:
         print("\nReport diagnostics:")
         for d in diags:
             print(f"  {d}")
 
-    # ---------- Verdict ----------
-    print()
     if failures:
-        print("FAILED:")
-        for f in failures:
-            print(f"  - {f}")
         return 1
 
-    if rep.get("fully_verified"):
-        print("PASSED (fully verified: Yosys + nextpnr + icetime).")
-    else:
-        print("PASSED (Yosys verified; nextpnr and/or icetime not "
-              "available so timing was not measured).")
+    if not args.quiet:
+        if rep.get("fully_verified"):
+            print("OK: fully verified (Yosys + nextpnr + icetime).")
+        else:
+            print("OK: Yosys verified; nextpnr and/or icetime not "
+                  "available so timing was not measured.")
     return 0
 
 
