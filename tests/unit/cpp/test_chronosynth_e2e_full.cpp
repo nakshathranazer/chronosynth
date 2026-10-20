@@ -78,6 +78,11 @@ std::vector<scheduling::Operation> qecScheduleToSchedulingOps(
     uint64_t prev_id  = 0;
 
     for (const auto& t : qec.operations) {
+        // Skip decoder-process / decoder-receive entries: they run in
+        // parallel with the *next* round's ancilla prep and are not
+        // part of this round's serial schedule.
+        if (t.is_concurrent) continue;
+
         scheduling::Operation op;
         op.id          = next_id++;
         op.latency_ns  = t.duration_ns;
