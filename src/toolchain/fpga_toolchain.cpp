@@ -167,8 +167,12 @@ std::string FPGAToolchain::generateNextpnrCommand(const ToolchainConfig& cfg) {
         os << " --pcf " << cfg.pcf_path;
     else
         os << " --pcf-allow-unconstrained";
-    if (cfg.timing_driven)
-        os << " --timing-driven";
+    // nextpnr 0.7+ removed the --timing-driven flag.  Timing-driven
+    // placement is now the default; the only way to disable it is
+    // --no-tmdriv.  So the boolean is inverted in the emitted command.
+    // (Verified against nextpnr-0.9-59-g8c627817.)
+    if (!cfg.timing_driven)
+        os << " --no-tmdriv";
     os << " --seed " << cfg.seed;
     return os.str();
 }
@@ -178,8 +182,11 @@ std::string FPGAToolchain::generateIcetimeCommand(const ToolchainConfig& cfg) {
     os << cfg.icetime_binary
        << " -t -m"
        << " -d " << cfg.device
-       << " -p " << cfg.package
        << " " << cfg.work_dir << "/design.asc";
+    // NOTE: icetime's `-p` flag means "--pcf <file>", NOT "--package".
+    // Passing `-p sg48` makes icetime try to open a PCF file named "sg48"
+    // and fail with exit 1.  The package is already baked into design.asc
+    // by nextpnr's --package arg, so icetime needs only -d <device>.
     return os.str();
 }
 
@@ -289,15 +296,25 @@ SynthesisMetrics FPGAToolchain::parseNextpnrUtilisation(const std::string& log) 
 //   Total delay: 33.51 ns.
 //   Max frequency: 29.84 MHz
 double FPGAToolchain::parseIcetimeMaxFreqMHz(const std::string& log) {
-    auto v = regexFirst(log, R"(Max frequency:\s+([\d.]+)\s*MHz)");
-    if (!v) return 0.0;
-    try { return std::stod(*v); } catch (...) { return 0.0; }
+    // Two output formats in the wild:
+    //   Old: "Max frequency: 29.84 MHz"
+    //   New: "Total path delay: 11.27 ns (88.76 MHz)"   (icetime 0.9-era)
+    // Try both; the new one embeds the frequency in parentheses.
+    if (auto v = regexFirst(log, R"(Max frequency:\s+([\d.]+)\s*MHz)"))
+        try { return std::stod(*v); } catch (...) {}
+    if (auto v = regexFirst(log, R"(\(([\d.]+)\s*MHz\))"))
+        try { return std::stod(*v); } catch (...) {}
+    return 0.0;
 }
 
 double FPGAToolchain::parseIcetimeCriticalPathNs(const std::string& log) {
-    auto v = regexFirst(log, R"(Total delay:\s+([\d.]+)\s*ns)");
-    if (!v) return 0.0;
-    try { return std::stod(*v); } catch (...) { return 0.0; }
+    //   Old: "Total delay: 33.51 ns."
+    //   New: "Total path delay: 11.27 ns (88.76 MHz)"   (icetime 0.9-era)
+    if (auto v = regexFirst(log, R"(Total delay:\s+([\d.]+)\s*ns)"))
+        try { return std::stod(*v); } catch (...) {}
+    if (auto v = regexFirst(log, R"(Total path delay:\s+([\d.]+)\s*ns)"))
+        try { return std::stod(*v); } catch (...) {}
+    return 0.0;
 }
 
 // ---------------------------------------------------------------------

@@ -797,3 +797,20 @@ if(Python3_Interpreter_FOUND)
              COMMAND Python3::Interpreter
                      ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/python/test_validate_fpga.py)
 endif()
+
+# ---------- Task 41: LLVM backend ----------
+add_library(chronosynth_llvm_backend STATIC
+    src/backend/llvm_backend.cpp
+)
+target_include_directories(chronosynth_llvm_backend PUBLIC include)
+target_link_libraries(chronosynth_llvm_backend PUBLIC
+    chronosynth_control
+    nlohmann_json::nlohmann_json
+)
+
+add_executable(test_llvm_backend
+    tests/unit/cpp/backend/test_llvm_backend.cpp
+)
+target_include_directories(test_llvm_backend PRIVATE include)
+target_link_libraries(test_llvm_backend PRIVATE chronosynth_llvm_backend)
+add_test(NAME test_llvm_backend COMMAND test_llvm_backend)

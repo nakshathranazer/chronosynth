@@ -48,11 +48,12 @@ static void test_nextpnr_command() {
     assert(c.find("--package sg48")              != std::string::npos);
     assert(c.find("--json /tmp/work/design.json")!= std::string::npos);
     assert(c.find("--asc /tmp/work/design.asc")  != std::string::npos);
-    assert(c.find("--timing-driven")             != std::string::npos);
+    assert(c.find("--timing-driven")             == std::string::npos);
+    assert(c.find("--no-tmdriv")                 == std::string::npos);
     assert(c.find("--seed 42")                   != std::string::npos);
     // No PCF given -> must allow unconstrained IOs.
     assert(c.find("--pcf-allow-unconstrained")   != std::string::npos);
-    std::cout << "[OK] nextpnr command has --timing-driven --seed 42.\n";
+    std::cout << "[OK] nextpnr omits timing flags when timing_driven=true.\n";
 
     // With a PCF, the allow-unconstrained flag must NOT appear.
     cfg.pcf_path = "/tmp/pins.pcf";
@@ -60,6 +61,15 @@ static void test_nextpnr_command() {
     assert(c2.find("--pcf /tmp/pins.pcf")        != std::string::npos);
     assert(c2.find("--pcf-allow-unconstrained")  == std::string::npos);
     std::cout << "[OK] nextpnr command uses --pcf when provided.\n";
+
+    // timing_driven = false must emit --no-tmdriv (nextpnr 0.7+ syntax).
+    ToolchainConfig cfg_notd = cfg;
+    cfg_notd.timing_driven = false;
+    cfg_notd.pcf_path.clear();
+    const std::string c3 = FPGAToolchain::generateNextpnrCommand(cfg_notd);
+    assert(c3.find("--no-tmdriv")     != std::string::npos);
+    assert(c3.find("--timing-driven") == std::string::npos);
+    std::cout << "[OK] nextpnr emits --no-tmdriv when timing_driven=false.\n";
 }
 
 static void test_icetime_command() {
@@ -75,9 +85,11 @@ static void test_icetime_command() {
     assert(c.find(" -t")         != std::string::npos);
     assert(c.find(" -m")         != std::string::npos);
     assert(c.find("-d up5k")     != std::string::npos);
-    assert(c.find("-p sg48")     != std::string::npos);
+    // icetime's -p means "--pcf file", NOT "--package".  The package
+    // is baked into design.asc by nextpnr, so -p must not appear.
+    assert(c.find("-p ")         == std::string::npos);
     assert(c.find("/tmp/work/design.asc") != std::string::npos);
-    std::cout << "[OK] icetime command has -t -m -d -p.\n";
+    std::cout << "[OK] icetime command has -t -m -d (no -p).\n";
 }
 
 // ---------------------------------------------------------------------
@@ -155,12 +167,25 @@ Max frequency: 29.84 MHz
 )";
 
 static void test_icetime_parser() {
+    // Old format (icetime before the 0.9-era rewrite):
     const double f = FPGAToolchain::parseIcetimeMaxFreqMHz(kIcetime);
     const double d = FPGAToolchain::parseIcetimeCriticalPathNs(kIcetime);
     assert(f > 29.8 && f < 29.9);
     assert(d > 33.5 && d < 33.6);
-    std::cout << "[OK] icetime parser: "
+    std::cout << "[OK] icetime parser (old format): "
               << f << " MHz, critical path " << d << " ns.\n";
+
+    // New format: "Total path delay: 11.27 ns (88.76 MHz)"
+    static const char* kIcetimeNew = R"(
+Total number of logic levels: 2
+Total path delay: 11.27 ns (88.76 MHz)
+)";
+    const double f2 = FPGAToolchain::parseIcetimeMaxFreqMHz(kIcetimeNew);
+    const double d2 = FPGAToolchain::parseIcetimeCriticalPathNs(kIcetimeNew);
+    assert(f2 > 88.7 && f2 < 88.8);
+    assert(d2 > 11.2 && d2 < 11.3);
+    std::cout << "[OK] icetime parser (new format): "
+              << f2 << " MHz, critical path " << d2 << " ns.\n";
 
     assert(FPGAToolchain::parseIcetimeMaxFreqMHz("nope") == 0.0);
     assert(FPGAToolchain::parseIcetimeCriticalPathNs("nope") == 0.0);
