@@ -56,7 +56,13 @@ option(CHRONOSYNTH_USE_MLIR "Enable MLIR dialect generation" OFF)
 if(CHRONOSYNTH_USE_MLIR)
     find_package(LLVM REQUIRED CONFIG)
     find_package(MLIR REQUIRED CONFIG)
-    llvm_map_components_to_libnames(LLVM_LIBS support core irreader)
+    llvm_map_components_to_libnames(LLVM_LIBS
+    support
+    core
+    irreader
+    asmparser
+    passes
+)
     set(MLIR_LIBS MLIRIR MLIRPass MLIRFuncDialect MLIRSupport MLIRDialect MLIRAnalysis MLIRTransforms MLIRParser)
     include_directories(${LLVM_INCLUDE_DIRS} ${MLIR_INCLUDE_DIRS})
 endif()
@@ -248,6 +254,16 @@ target_link_libraries(chronosynth_control PUBLIC
     nlohmann_json::nlohmann_json
 )
 
+# ---------- Task 41: LLVM backend ----------
+add_library(chronosynth_llvm_backend STATIC
+    src/backend/llvm_backend.cpp
+)
+target_include_directories(chronosynth_llvm_backend PUBLIC include)
+target_link_libraries(chronosynth_llvm_backend PUBLIC
+    chronosynth_control
+    nlohmann_json::nlohmann_json
+)
+
 add_executable(test_control_ir_generator tests/unit/cpp/test_control_ir_generator.cpp)
 target_link_libraries(test_control_ir_generator chronosynth_control)
 target_include_directories(test_control_ir_generator PRIVATE include)
@@ -351,6 +367,59 @@ if(CHRONOSYNTH_USE_MLIR)
     target_link_libraries(test_chrono_unsupported_lowering PRIVATE chronosynth_conversion)
     target_include_directories(test_chrono_unsupported_lowering PRIVATE include)
     add_test(NAME test_chrono_unsupported_lowering COMMAND test_chrono_unsupported_lowering)
+    
+    # Focused end-to-end trace of chrono.send -> Control IR -> LLVM IR.
+    add_executable(test_chrono_send_e2e
+        tests/unit/cpp/test_chrono_send_e2e.cpp
+    )
+    target_include_directories(test_chrono_send_e2e PRIVATE
+        include
+        ${MOCKTURTLE_INCLUDE_DIR}
+    )
+    target_link_libraries(test_chrono_send_e2e PRIVATE
+        chronosynth_dialect
+        chronosynth_scheduler
+        chronosynth_greedy
+        chronosynth_control
+        chronosynth_llvm_backend
+        MLIRArithDialect
+        nlohmann_json::nlohmann_json
+        ${Z3_LIBRARIES}
+    )
+    target_compile_options(test_chrono_send_e2e PRIVATE -fno-rtti)
+    target_compile_definitions(test_chrono_send_e2e PRIVATE
+        FMT_HEADER_ONLY
+        PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(NAME test_chrono_send_e2e COMMAND test_chrono_send_e2e
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
+    # Stage-level profiling of chrono.send -> Control IR -> LLVM IR.
+    # This is a separate executable; the original end-to-end test is unchanged.
+    add_executable(test_chrono_send_profile
+        tests/unit/cpp/test_chrono_send_profile.cpp
+    )
+    target_include_directories(test_chrono_send_profile PRIVATE
+        include
+        ${MOCKTURTLE_INCLUDE_DIR}
+    )
+    target_link_libraries(test_chrono_send_profile PRIVATE
+        chronosynth_dialect
+        chronosynth_scheduler
+        chronosynth_greedy
+        chronosynth_control
+        chronosynth_llvm_backend
+        MLIRArithDialect
+        nlohmann_json::nlohmann_json
+        ${Z3_LIBRARIES}
+    )
+    target_compile_options(test_chrono_send_profile PRIVATE -fno-rtti)
+    target_compile_definitions(test_chrono_send_profile PRIVATE
+        FMT_HEADER_ONLY
+        PROJECT_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    add_test(NAME test_chrono_send_profile COMMAND test_chrono_send_profile
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
     # Test dialect registration
     add_executable(test_dialect_registration tests/unit/cpp/test_dialect_registration.cpp)
@@ -797,16 +866,6 @@ if(Python3_Interpreter_FOUND)
              COMMAND Python3::Interpreter
                      ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/python/test_validate_fpga.py)
 endif()
-
-# ---------- Task 41: LLVM backend ----------
-add_library(chronosynth_llvm_backend STATIC
-    src/backend/llvm_backend.cpp
-)
-target_include_directories(chronosynth_llvm_backend PUBLIC include)
-target_link_libraries(chronosynth_llvm_backend PUBLIC
-    chronosynth_control
-    nlohmann_json::nlohmann_json
-)
 
 add_executable(test_llvm_backend
     tests/unit/cpp/backend/test_llvm_backend.cpp

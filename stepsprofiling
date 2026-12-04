@@ -1,0 +1,387 @@
+# ============================================================
+# CHRONOSYNTH: COMPLETE x86-64 PROFILING AND ANALYSIS
+# ============================================================
+
+# 1. GO TO PROJECT ROOT
+cd ~/Combination/mockturtle-master/chronosynth_minimal
+
+
+# ============================================================
+# 2. GENERATE STAGE-LEVEL PROFILING SOURCE
+# ============================================================
+
+python build/create_profile_test.py
+
+ls -lh tests/unit/cpp/test_chrono_send_profile.cpp
+
+grep -n 'reportStage' tests/unit/cpp/test_chrono_send_profile.cpp
+
+
+# ============================================================
+# 3. CONFIGURE CMAKE WITH LLVM 20, MLIR AND Z3
+# ============================================================
+
+cmake -S . -B build \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DCHRONOSYNTH_USE_MLIR=ON \
+    -DLLVM_DIR=/home/msi/llvm-20/lib/cmake/llvm \
+    -DMLIR_DIR=/home/msi/llvm-20/lib/cmake/mlir \
+    -DZ3_ROOT=/home/msi/Combination/mockturtle-master/chronosynth_minimal/_deps/z3-build
+
+
+# ============================================================
+# 4. BUILD BOTH EXECUTABLES
+# ============================================================
+
+cmake --build build --target test_chrono_send_e2e -j2
+
+cmake --build build --target test_chrono_send_profile -j2
+
+
+# ============================================================
+# 5. ENTER BUILD DIRECTORY
+# ============================================================
+
+cd build
+
+
+# ============================================================
+# 6. RUN ORIGINAL END-TO-END TEST
+# ============================================================
+
+./test_chrono_send_e2e
+
+
+# ============================================================
+# 7. RUN EIGHT-STAGE PROFILING TEST
+# ============================================================
+
+./test_chrono_send_profile
+
+
+# ============================================================
+# 8. DISPLAY STAGE TIMINGS
+# ============================================================
+
+echo "===== CHRONOSYNTH STAGE TIMINGS ====="
+
+column -s, -t chrono_stage_timings.csv
+
+
+# ============================================================
+# 9. RUN ALL REGISTERED TESTS
+# ============================================================
+
+ctest -V
+
+
+# ============================================================
+# 10. COMPILE LLVM IR TO x86-64 OBJECT FILE
+# ============================================================
+
+llc -march=x86-64 \
+    -filetype=obj \
+    chrono_send_e2e.ll \
+    -o chrono_send_e2e.o
+
+
+# ============================================================
+# 11. VERIFY OBJECT FILE ARCHITECTURE
+# ============================================================
+
+echo "===== OBJECT FILE INFORMATION ====="
+
+file chrono_send_e2e.o
+
+readelf -h chrono_send_e2e.o | grep -E 'Machine|Class|Type'
+
+
+# ============================================================
+# 12. DISASSEMBLE x86-64 MACHINE INSTRUCTIONS
+# ============================================================
+
+objdump -d -M intel chrono_send_e2e.o \
+    > disassembly_readable.txt
+
+echo "===== FIRST 40 DISASSEMBLED INSTRUCTIONS ====="
+
+head -40 disassembly_readable.txt
+
+
+# ============================================================
+# 13. GENERATE x86-64 ASSEMBLY
+# ============================================================
+
+llc -march=x86-64 \
+    chrono_send_e2e.ll \
+    -o chrono_send_e2e.s
+
+echo "===== FIRST 60 ASSEMBLY LINES ====="
+
+head -60 chrono_send_e2e.s
+
+
+# ============================================================
+# 14. ANALYZE INSTRUCTION THROUGHPUT USING LLVM-MCA
+# ============================================================
+
+llvm-mca -mcpu=znver2 chrono_send_e2e.s \
+    > llvm_mca_report.txt
+
+echo "===== LLVM-MCA REPORT ====="
+
+head -40 llvm_mca_report.txt
+
+
+# ============================================================
+# 15. MEASURE CPU PERFORMANCE USING PERF
+# ============================================================
+
+perf stat \
+    -e cycles,instructions,branches,branch-misses \
+    -o perf_x86_64.txt \
+    ./test_chrono_send_e2e
+
+
+# ============================================================
+# 16. DISPLAY PERF RESULTS
+# ============================================================
+
+echo "===== x86-64 PERFORMANCE COUNTERS ====="
+
+cat perf_x86_64.txt
+
+
+# ============================================================
+# 17. ADDITIONAL BASIC CPU PERFORMANCE MEASUREMENT
+# ============================================================
+
+perf stat -e cycles,instructions \
+    ./test_chrono_send_e2e
+
+
+# ============================================================
+# 18. GENERATE FORMATTED RESULTS REPORT
+# ============================================================
+
+cat > format_chrono_results.py <<'PY'
+from pathlib import Path
+import csv
+import re
+
+# ------------------------------------------------------------
+# STAGE TIMINGS
+# ------------------------------------------------------------
+
+csv_file = Path("chrono_stage_timings.csv")
+
+if csv_file.exists():
+    with csv_file.open() as f:
+        rows = list(csv.DictReader(f))
+
+    print("\n" + "=" * 85)
+    print("CHRONOSYNTH COMPILER STAGE TIMINGS")
+    print("=" * 85)
+
+    print(f"{'Stage':<43} {'Time (us)':>14} {'Time (ms)':>14}")
+    print("-" * 85)
+
+    for row in rows:
+        print(
+            f"{row['Stage']:<43}"
+            f"{float(row['Time_us']):>14.2f}"
+            f"{float(row['Time_ms']):>14.4f}"
+        )
+
+    stage_rows = [r for r in rows if r["Stage"] != "TOTAL"]
+
+    if stage_rows:
+        slowest = max(stage_rows, key=lambda r: float(r["Time_us"]))
+        total = sum(float(r["Time_us"]) for r in stage_rows)
+
+        print("-" * 85)
+        print(
+            f"Slowest stage: {slowest['Stage']} "
+            f"({float(slowest['Time_ms']):.4f} ms)"
+        )
+
+        print("\nSTAGE TIME DISTRIBUTION")
+
+        if total:
+            for row in stage_rows:
+                percentage = float(row["Time_us"]) / total * 100
+                bar = "#" * round(percentage / 2)
+
+                print(
+                    f"{row['Stage']:<43} "
+                    f"{percentage:6.2f}% {bar}"
+                )
+
+    print("=" * 85)
+
+
+# ------------------------------------------------------------
+# PERF COUNTERS
+# ------------------------------------------------------------
+
+perf_file = Path("perf_x86_64.txt")
+
+if perf_file.exists():
+    content = perf_file.read_text()
+
+    print("\n" + "=" * 85)
+    print("x86-64 HARDWARE PERFORMANCE COUNTERS")
+    print("=" * 85)
+
+    patterns = {
+        "cycles": r"([\d,]+)\s+cycles",
+        "instructions": r"([\d,]+)\s+instructions",
+        "branches": r"([\d,]+)\s+branches",
+        "branch-misses": r"([\d,]+)\s+branch-misses",
+    }
+
+    values = {}
+
+    for name, pattern in patterns.items():
+        match = re.search(pattern, content)
+
+        if match:
+            value = int(match.group(1).replace(",", ""))
+            values[name] = value
+            print(f"{name:<25}: {value:>18,}")
+
+    if "cycles" in values and "instructions" in values:
+        print(
+            "\nInstructions per cycle (IPC): "
+            f"{values['instructions'] / values['cycles']:.3f}"
+        )
+
+    if "branches" in values and "branch-misses" in values:
+        if values["branches"]:
+            miss_rate = (
+                values["branch-misses"] /
+                values["branches"] * 100
+            )
+            print(f"Branch miss rate: {miss_rate:.2f}%")
+
+    print("=" * 85)
+
+
+# ------------------------------------------------------------
+# LLVM IR SUMMARY
+# ------------------------------------------------------------
+
+ir_file = Path("chrono_send_e2e.ll")
+
+if ir_file.exists():
+    lines = ir_file.read_text().splitlines()
+
+    functions = sum(
+        1 for line in lines
+        if re.search(r'^\s*define\b', line)
+    )
+
+    basic_blocks = sum(
+        1 for line in lines
+        if re.match(r'^[\w.$-]+:', line)
+    )
+
+    instructions = sum(
+        1 for line in lines
+        if re.match(r'^\s+%?[\w.]+\s*=', line)
+    )
+
+    print("\n" + "=" * 85)
+    print("LLVM IR SUMMARY")
+    print("=" * 85)
+
+    print(f"Total lines           : {len(lines)}")
+    print(f"Functions             : {functions}")
+    print(f"Basic block labels    : {basic_blocks}")
+    print(f"Assigned instructions : {instructions}")
+    print(f"File size             : {ir_file.stat().st_size:,} bytes")
+
+    print("=" * 85)
+
+
+# ------------------------------------------------------------
+# ASSEMBLY SUMMARY
+# ------------------------------------------------------------
+
+asm_file = Path("chrono_send_e2e.s")
+
+if asm_file.exists():
+    lines = asm_file.read_text().splitlines()
+
+    machine_instructions = [
+        line for line in lines
+        if re.match(r'^\s*[a-zA-Z][a-zA-Z0-9_.]*\s+', line)
+        and not line.lstrip().startswith(".")
+    ]
+
+    print("\n" + "=" * 85)
+    print("x86-64 ASSEMBLY SUMMARY")
+    print("=" * 85)
+
+    print(f"Assembly lines         : {len(lines)}")
+    print(f"Estimated instructions : {len(machine_instructions)}")
+    print(f"File size              : {asm_file.stat().st_size:,} bytes")
+
+    print("=" * 85)
+
+print("\nReport generation completed.")
+PY
+
+python format_chrono_results.py
+
+
+# ============================================================
+# 19. GENERATE READABLE LLVM IR AND ASSEMBLY FILES
+# ============================================================
+
+nl -ba chrono_send_e2e.ll \
+    > llvm_ir_readable.txt
+
+nl -ba chrono_send_e2e.s \
+    > assembly_readable.txt
+
+
+# ============================================================
+# 20. CREATE CONSOLIDATED RESULTS DIRECTORY
+# ============================================================
+
+mkdir -p chrono_analysis_results
+
+cp chrono_stage_timings.csv chrono_analysis_results/
+cp perf_x86_64.txt chrono_analysis_results/
+cp chrono_send_e2e.ll chrono_analysis_results/
+cp chrono_send_e2e.json chrono_analysis_results/
+cp chrono_send_e2e.o chrono_analysis_results/
+cp chrono_send_e2e.s chrono_analysis_results/
+
+cp llvm_ir_readable.txt chrono_analysis_results/
+cp assembly_readable.txt chrono_analysis_results/
+cp disassembly_readable.txt chrono_analysis_results/
+cp llvm_mca_report.txt chrono_analysis_results/
+
+
+# ============================================================
+# 21. DISPLAY FINAL RESULTS
+# ============================================================
+
+echo ""
+echo "============================================================"
+echo "         CHRONOSYNTH x86-64 ANALYSIS COMPLETED"
+echo "============================================================"
+
+echo ""
+echo "===== STAGE TIMINGS ====="
+column -s, -t chrono_analysis_results/chrono_stage_timings.csv
+
+echo ""
+echo "===== GENERATED FILES ====="
+ls -lh chrono_analysis_results/
+
+echo ""
+echo "Results directory:"
+echo "$(pwd)/chrono_analysis_results"
