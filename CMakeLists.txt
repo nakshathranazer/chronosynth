@@ -873,3 +873,51 @@ add_executable(test_llvm_backend
 target_include_directories(test_llvm_backend PRIVATE include)
 target_link_libraries(test_llvm_backend PRIVATE chronosynth_llvm_backend)
 add_test(NAME test_llvm_backend COMMAND test_llvm_backend)
+
+# ---------- Task 42: LLVM JIT (KaleidoscopeJIT / lli) ----------
+add_library(chronosynth_llvm_jit STATIC src/backend/llvm_jit.cpp)
+target_include_directories(chronosynth_llvm_jit PUBLIC include)
+target_link_libraries(chronosynth_llvm_jit PUBLIC nlohmann_json::nlohmann_json)
+
+# Try to enable the in-process ORC JIT if LLVM dev libraries are
+# available.  If not, we fall back to 'lli' subprocess only — the
+# public API is identical in both cases.
+if(NOT LLVM_FOUND)
+    find_package(LLVM QUIET CONFIG
+        HINTS $ENV{LLVM_DIR} /home/msi/llvm-20/lib/cmake/llvm)
+endif()
+if(LLVM_FOUND)
+    target_compile_definitions(chronosynth_llvm_jit PRIVATE CHRONOSYNTH_HAVE_LLVM_ORC)
+    target_include_directories(chronosynth_llvm_jit PRIVATE ${LLVM_INCLUDE_DIRS})
+    llvm_map_components_to_libnames(LLVM_JIT_COMPONENTS
+        core irreader asmparser orcjit native executionengine support passes)
+    target_link_libraries(chronosynth_llvm_jit PRIVATE ${LLVM_JIT_COMPONENTS})
+    message(STATUS "chronosynth_llvm_jit: ORC JIT enabled (LLVM ${LLVM_PACKAGE_VERSION})")
+else()
+    message(STATUS "chronosynth_llvm_jit: 'lli' subprocess only (LLVM dev libs not found)")
+endif()
+
+# Locate 'lli' for the subprocess fallback.
+if(NOT LLI_BINARY)
+    find_program(LLI_BINARY NAMES lli lli-20 lli-19 lli-18 lli-17
+        HINTS /home/msi/llvm-20/bin $ENV{LLVM_DIR}/../../bin)
+endif()
+if(LLI_BINARY)
+    message(STATUS "chronosynth_llvm_jit: found 'lli' at ${LLI_BINARY}")
+    target_compile_definitions(chronosynth_llvm_jit PRIVATE
+        CHRONOSYNTH_LLI_PATH="${LLI_BINARY}")
+else()
+    message(STATUS "chronosynth_llvm_jit: 'lli' not found; subprocess backend will report unavailable")
+endif()
+
+add_executable(test_llvm_jit tests/unit/cpp/backend/test_llvm_jit.cpp)
+target_include_directories(test_llvm_jit PRIVATE include)
+target_link_libraries(test_llvm_jit PRIVATE chronosynth_llvm_jit)
+add_test(NAME test_llvm_jit COMMAND test_llvm_jit)
+
+add_executable(chronosynth_jit_cli tools/chronosynth_jit_cli.cpp)
+target_include_directories(chronosynth_jit_cli PRIVATE include)
+target_link_libraries(chronosynth_jit_cli PRIVATE
+    chronosynth_llvm_jit
+    nlohmann_json::nlohmann_json)
+
