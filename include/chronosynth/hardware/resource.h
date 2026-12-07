@@ -5,7 +5,7 @@
 namespace chronosynth::hardware {
 
 struct Resource {
-    enum class Type { LUT, DSP, BRAM, Other };
+    enum class Type { LUT, FF, DSP, BRAM, Other };  // FF added for Phase 5
     Type type;
     std::string id;
     uint64_t capacity;

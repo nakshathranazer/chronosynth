@@ -921,3 +921,98 @@ target_link_libraries(chronosynth_jit_cli PRIVATE
     chronosynth_llvm_jit
     nlohmann_json::nlohmann_json)
 
+
+# Phase 4: validate x86-64 object generation from the end-to-end LLVM IR.
+find_program(CHRONOSYNTH_LLC
+    NAMES llc
+    HINTS /home/msi/llvm-20/bin
+    REQUIRED
+)
+
+add_test(
+    NAME test_x86_object_codegen
+    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/validate_x86_object.sh
+            ${CMAKE_CURRENT_BINARY_DIR}/chrono_send_e2e.ll
+            ${CMAKE_CURRENT_BINARY_DIR}/phase4/chrono_send_e2e.o
+)
+
+set_tests_properties(test_x86_object_codegen PROPERTIES
+    DEPENDS test_chrono_send_e2e
+    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+# Phase 4: UART protocol unit test
+# ---------- Phase 4: host runtime library (Tasks 47-51) ----------
+add_library(chronosynth_runtime STATIC
+    src/runtime/protocol.cpp
+    src/runtime/serial_port.cpp
+    src/runtime/host_runtime.cpp
+)
+target_include_directories(chronosynth_runtime PUBLIC include)
+target_link_libraries(chronosynth_runtime PUBLIC nlohmann_json::nlohmann_json)
+
+add_executable(test_protocol tests/unit/cpp/runtime/test_protocol.cpp)
+target_link_libraries(test_protocol PRIVATE chronosynth_runtime)
+add_test(NAME test_protocol COMMAND test_protocol)
+
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cpp/runtime/test_serial_port.cpp)
+    add_executable(test_serial_port tests/unit/cpp/runtime/test_serial_port.cpp)
+    target_link_libraries(test_serial_port PRIVATE chronosynth_runtime util)
+    add_test(NAME test_serial_port COMMAND test_serial_port)
+endif()
+
+# test_host_runtime.cpp currently has no main(); disabled until fixed
+if(FALSE AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cpp/runtime/test_host_runtime.cpp)
+    add_executable(test_host_runtime tests/unit/cpp/runtime/test_host_runtime.cpp)
+    target_link_libraries(test_host_runtime PRIVATE chronosynth_runtime util)
+    add_test(NAME test_host_runtime COMMAND test_host_runtime)
+endif()
+
+add_executable(test_serial_loopback tests/unit/cpp/runtime/test_serial_loopback.cpp)
+target_link_libraries(test_serial_loopback PRIVATE chronosynth_runtime util)
+add_test(NAME test_serial_loopback COMMAND test_serial_loopback)
+
+add_executable(chronosynth_host
+    tools/chronosynth_host_main.cpp
+    tools/chrono_program_stub.cpp
+)
+target_include_directories(chronosynth_host PRIVATE include)
+target_link_libraries(chronosynth_host PRIVATE chronosynth_runtime util)
+
+# ---------- Phase 5: Basys 3 FPGA backend & CHIR-to-Verilog ----------
+# All Phase-5 targets depend on YOSYS_BINARY (already located at the top
+# of this file).  No new external dependencies.
+add_library(chronosynth_basys3 STATIC
+    src/hardware/basys3_config.cpp
+    src/hardware/uart_emitter.cpp
+    src/hardware/chir_to_verilog.cpp
+)
+target_include_directories(chronosynth_basys3 PUBLIC include)
+target_link_libraries(chronosynth_basys3 PUBLIC
+    chronosynth_fpga_model
+    chronosynth_control
+)
+
+add_executable(test_basys3_config
+    tests/unit/cpp/hardware/test_basys3_config.cpp)
+target_link_libraries(test_basys3_config PRIVATE chronosynth_basys3)
+add_test(NAME test_basys3_config COMMAND test_basys3_config)
+
+add_executable(test_resource_model
+    tests/unit/cpp/hardware/test_resource_model.cpp)
+target_link_libraries(test_resource_model PRIVATE chronosynth_basys3)
+add_test(NAME test_resource_model COMMAND test_resource_model)
+
+add_executable(test_uart_emitter
+    tests/unit/cpp/hardware/test_uart_emitter.cpp)
+target_link_libraries(test_uart_emitter PRIVATE chronosynth_basys3)
+target_compile_definitions(test_uart_emitter PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}")
+add_test(NAME test_uart_emitter COMMAND test_uart_emitter)
+
+add_executable(test_chir_to_verilog
+    tests/unit/cpp/hardware/test_chir_to_verilog.cpp)
+target_link_libraries(test_chir_to_verilog PRIVATE chronosynth_basys3)
+target_compile_definitions(test_chir_to_verilog PRIVATE
+    YOSYS_BINARY_PATH="${YOSYS_BINARY}")
+add_test(NAME test_chir_to_verilog COMMAND test_chir_to_verilog)
